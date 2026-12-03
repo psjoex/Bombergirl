@@ -1,0 +1,6 @@
+{
+  "name": "Бомбергёрл: Шторм Взрывов",
+  "description": "Динамичная неоновая 2.5D HTML5-аркада в стиле классического Bomberman с эволюцией взрывов, стихией молнии, гипер-сверхновой и процедурным синтвейв-звуком.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
