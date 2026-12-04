@@ -9,6 +9,7 @@ import { bridge } from './vkInit';
 
 export type LangCode = 'ru' | 'en';
 export type PlatformKind = 'vk' | 'yandex' | 'ok' | 'web';
+export type DifficultyLevel = 'EASY' | 'NORMAL' | 'HARD';
 
 export interface I18nStrings {
   titleMain: string;
@@ -108,6 +109,19 @@ export interface I18nStrings {
   rocketSalvoToast: string;
   fiveBombRechargeToast: string;
   tierDownLabel: string;
+  difficultyLabel: string;
+  difficultyOptions: Array<{
+    id: DifficultyLevel;
+    icon: string;
+    title: string;
+    desc: string;
+  }>;
+  storyBriefPrefix: string;
+  nextStageCarryTitle: string;
+  storyChapters: Array<{
+    title: string;
+    brief: string;
+  }>;
   supplyPerks: Array<{
     id: string;
     icon: string;
@@ -274,8 +288,53 @@ export const I18N: Record<LangCode, I18nStrings> = {
     apocalypseBanner: 'Штормовой Апокалипсис',
     powerupRocket: '🚀 +3 БОМБЫ-РАКЕТНИЦЫ!',
     rocketSalvoToast: '🚀 РАКЕТНЫЙ ЗАЛП!',
-    fiveBombRechargeToast: '⚡ 5 БОМБ ПОДРЯД! +75⚡',
+    fiveBombRechargeToast: '⚡ 5 БОМБ ПОДРЯД! +60⚡',
     tierDownLabel: '⬇ УР.',
+    difficultyLabel: 'УРОВЕНЬ СЛОЖНОСТИ',
+    difficultyOptions: [
+      {
+        id: 'EASY',
+        icon: '🟢',
+        title: 'Новичок',
+        desc: 'Быстрая прокачка (×1.3) · чаще предметы · мягкий спад энергии · 3 ракетницы',
+      },
+      {
+        id: 'NORMAL',
+        icon: '⚡',
+        title: 'Бывалый',
+        desc: 'Стандартная скорость развития · сбалансированный дроп и боссы',
+      },
+      {
+        id: 'HARD',
+        icon: '🔥',
+        title: 'Кошмар',
+        desc: 'Медленное развитие (×0.72) · редкий дроп · быстрые орды и боссы · ×1.5 очки',
+      },
+    ],
+    storyBriefPrefix: 'СВЯЗЬ ШТАБА',
+    nextStageCarryTitle: 'Бонус перехода на следующий этап',
+    storyChapters: [
+      {
+        title: 'Глава I · Взлом Кибер-Бункера',
+        brief: 'Корпорация «Нексус» захватила энергосеть города. Прорви внешний периметр и сокруши стража Железного Циклопа, чтобы забрать ключ доступа.',
+      },
+      {
+        title: 'Глава II · Утечка в Кислотном Реакторе',
+        brief: 'Ты внутри токсичных шлюзов! Охлаждающие каналы отравлены — пробейся к турбинам и разнеси Кислотного Кракена.',
+      },
+      {
+        title: 'Глава III · Перегрев Магмового Ядра',
+        brief: 'Критическая температура! Лавовые заслонки охраняет Огненный Демон. Пробивай путь Царь-Бомбами, пока ядро не рвануло.',
+      },
+      {
+        title: 'Глава IV · Ледяной Инкубатор',
+        brief: 'Глубоко под реактором скрыто Крио-Гнездо дронов. Сними ледяные замки, остерегайся фазовых призраков и уничтожь Паука-Пожирателя.',
+      },
+      {
+        title: 'Глава V · Разлом Астральной Бездны',
+        brief: 'Финальный рубеж! В разломе измерений ждёт Повелитель Бездны. Пробуди Штормовой Апокалипсис и закрой портал навсегда!',
+      },
+    ],
     supplyPerks: [
       {
         id: 'AMMO_PACK',
@@ -540,8 +599,53 @@ export const I18N: Record<LangCode, I18nStrings> = {
     apocalypseBanner: 'Storm Apocalypse',
     powerupRocket: '🚀 +3 ROCKET BOMBS!',
     rocketSalvoToast: '🚀 ROCKET SALVO!',
-    fiveBombRechargeToast: '⚡ 5 BOMBS IN A ROW! +75⚡',
+    fiveBombRechargeToast: '⚡ 5 BOMBS IN A ROW! +60⚡',
     tierDownLabel: '⬇ LVL',
+    difficultyLabel: 'DIFFICULTY LEVEL',
+    difficultyOptions: [
+      {
+        id: 'EASY',
+        icon: '🟢',
+        title: 'Rookie',
+        desc: 'Faster leveling (×1.3) · higher item drops · soft energy drain · 3 rockets',
+      },
+      {
+        id: 'NORMAL',
+        icon: '⚡',
+        title: 'Veteran',
+        desc: 'Standard progression pace · balanced drops, enemies and bosses',
+      },
+      {
+        id: 'HARD',
+        icon: '🔥',
+        title: 'Nightmare',
+        desc: 'Slower leveling (×0.72) · scarce loot · relentless foes & bosses · ×1.5 score',
+      },
+    ],
+    storyBriefPrefix: 'HQ DISPATCH',
+    nextStageCarryTitle: 'Next Stage Carry-Over Bonus',
+    storyChapters: [
+      {
+        title: 'Chapter I · Cyber Bunker Breach',
+        brief: 'Nexus Corp hijacked the city grid. Breach the outer bunker and shatter the Iron Cyclops to steal the security key.',
+      },
+      {
+        title: 'Chapter II · Bio-Acid Meltdown',
+        brief: 'You are inside the toxic locks! Fight through mutagen conduits and destroy the Acid Kraken before the sector floods.',
+      },
+      {
+        title: 'Chapter III · Magma Core Overload',
+        brief: 'Core temperature critical! The Inferno Demon guards the thermal gates — blast through with Tsar Bombs.',
+      },
+      {
+        title: 'Chapter IV · Cryo Drone Nest',
+        brief: 'Deep beneath the core lies the frozen drone hive. Watch for Phase Ghosts and crush the Venom Arachnid.',
+      },
+      {
+        title: 'Chapter V · Astral Void Rift',
+        brief: 'Final frontier! The Abyssal Overlord awaits inside the rift. Unleash the Storm Apocalypse and seal the portal!',
+      },
+    ],
     supplyPerks: [
       {
         id: 'AMMO_PACK',

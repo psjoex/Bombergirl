@@ -12,7 +12,7 @@
  */
 
 import { AudioEngine } from './audioEngine';
-import { I18N, LangCode, PlatformSDK } from './platformSDK';
+import { DifficultyLevel, I18N, LangCode, PlatformSDK } from './platformSDK';
 
 export const enum TileType {
   EMPTY = 0,
@@ -302,6 +302,7 @@ export type DraftChoice =
   | { kind: 'SUPPLY'; id: SupplyPerkId };
 
 export interface HudSnapshot {
+  difficulty: DifficultyLevel;
   score: number;
   bestScore: number;
   stage: number;
@@ -329,6 +330,8 @@ export interface HudSnapshot {
   draftChoices: DraftChoice[];
   draftRerollsLeft: number;
   bossTrophyAwarded: boolean;
+  stageMastery: number;
+  nextStageCarryPerks: string[];
   tsarBombProgress: number; // 0..9 (на 9 следующая 10-я бомба — Царь-Бомба!)
   apocalypseBombProgress: number; // 0..49 (на 49 следующая 50-я бомба — Штормовой Апокалипсис!)
   rocketBombs: number; // Боезапас бомб-ракетниц
@@ -791,11 +794,69 @@ const TIER_STYLES: Record<WeaponTier, TierVisualConfig> = {
   },
 };
 
+const DIFFICULTY_TUNING: Record<
+  DifficultyLevel,
+  {
+    enemyCountMult: number;
+    minNormalEnemies: number;
+    minBossEscort: number;
+    enemySpeedMult: number;
+    bossHpOffset: number;
+    energyDrainMult: number;
+    energyGainMult: number;
+    lootDropMult: number;
+    scoreMult: number;
+    startingRockets: number;
+    startingMaxBombs: number;
+  }
+> = {
+  EASY: {
+    enemyCountMult: 0.72,
+    minNormalEnemies: 4,
+    minBossEscort: 3,
+    enemySpeedMult: 0.85,
+    bossHpOffset: -1,
+    energyDrainMult: 0.6,
+    energyGainMult: 1.3,
+    lootDropMult: 1.15,
+    scoreMult: 0.85,
+    startingRockets: 3,
+    startingMaxBombs: 2,
+  },
+  NORMAL: {
+    enemyCountMult: 1.0,
+    minNormalEnemies: 6,
+    minBossEscort: 5,
+    enemySpeedMult: 1.0,
+    bossHpOffset: 0,
+    energyDrainMult: 1.0,
+    energyGainMult: 1.0,
+    lootDropMult: 1.0,
+    scoreMult: 1.0,
+    startingRockets: 2,
+    startingMaxBombs: 2,
+  },
+  HARD: {
+    enemyCountMult: 1.32,
+    minNormalEnemies: 8,
+    minBossEscort: 7,
+    enemySpeedMult: 1.18,
+    bossHpOffset: 2,
+    energyDrainMult: 1.32,
+    energyGainMult: 0.72,
+    lootDropMult: 0.72,
+    scoreMult: 1.5,
+    startingRockets: 2,
+    startingMaxBombs: 2,
+  },
+};
+
 export class BombergirlEngine {
   private canvas: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D;
   private callbacks: EngineCallbacks;
   public lang: LangCode = 'ru';
+  public difficulty: DifficultyLevel = 'NORMAL';
 
   // Геометрия сетки арены (15×11 или 13×11 в зависимости от пропорций экрана)
   public cols: number = 15;
@@ -830,6 +891,9 @@ export class BombergirlEngine {
   private draftChoices: DraftChoice[] = [];
   private draftRerollsLeft: number = 1;
   private bossTrophyAwarded: boolean = false;
+  private stageMastery: number = 0;
+  private peakTierReached: number = 1;
+  private nextStageCarryPerks: string[] = [];
   private activeBanner: { kind: 'TSAR' | 'APOCALYPSE'; text: string; timer: number } | null = null;
   private apocalypseQueue: Array<{
     gx: number;
@@ -942,6 +1006,18 @@ export class BombergirlEngine {
     this.emitHud(true);
   }
 
+  public setDifficulty(difficulty: DifficultyLevel): void {
+    this.difficulty = difficulty;
+    if (this.mode === 'TITLE') {
+      this.buildArena(1, true);
+    }
+    this.emitHud(true);
+  }
+
+  private getDifficultyTuning() {
+    return DIFFICULTY_TUNING[this.difficulty];
+  }
+
   public hasRelic(id: RelicId): boolean {
     return this.collectedRelics.includes(id);
   }
@@ -1003,16 +1079,20 @@ export class BombergirlEngine {
     this.cols = isPortrait ? 13 : 15;
     this.rows = 11;
 
+    const tuning = this.getDifficultyTuning();
     this.stage = 1;
     this.score = 0;
     this.collectedRelics = [];
     this.draftChoices = [];
     this.draftRerollsLeft = 1;
     this.bossTrophyAwarded = false;
+    this.stageMastery = 0;
+    this.peakTierReached = 1;
+    this.nextStageCarryPerks = [];
     this.activeBanner = null;
     this.apocalypseQueue = [];
     this.zeusBabbleCooldown = 0;
-    this.player.maxBombs = 2;
+    this.player.maxBombs = tuning.startingMaxBombs;
     this.player.blastRange = 1;
     this.player.speedLevel = 1;
     this.player.hasShield = true;
@@ -1023,7 +1103,7 @@ export class BombergirlEngine {
     this.player.superchargeReady = false;
     this.player.bombsPlacedCount = 0;
     this.player.bombsDetonatedCount = 0;
-    this.player.rocketBombs = 2;
+    this.player.rocketBombs = tuning.startingRockets;
     this.player.rapidBombCount = 0;
     this.player.rapidBombTimer = 0;
     this.player.precisionStreak = 0;
@@ -1159,11 +1239,10 @@ export class BombergirlEngine {
       gy: this.rows - 2,
     };
 
-    // Прячем разнообразный набор бонусов под ящиками:
-    // - Таран блоков легко найти в начале, чтобы можно было ломать блоки за 3 столкновения
-    // - СТРОГО 1 бонус «Сквозь стены (10 сек)» на весь этап (в pickRandomPowerUp он никогда не выпадает)
-    this.hiddenPowerUps.set('3,1', stageNum === 1 ? 'RAM' : 'SPEED');
-    this.hiddenPowerUps.set('1,3', stageNum === 1 ? 'BOMB' : 'RAM');
+    // Прячем редкие, по-настоящему ценные тайники под ящиками (вместо завала всего поля предметами):
+    if (stageNum === 1) {
+      this.hiddenPowerUps.set('3,1', 'BOMB');
+    }
 
     const availableCrates = crateCoords.filter(
       (pt) =>
@@ -1177,23 +1256,14 @@ export class BombergirlEngine {
       [availableCrates[i], availableCrates[j]] = [availableCrates[j], availableCrates[i]];
     }
 
+    const diffTuning = this.getDifficultyTuning();
     const powerUpDistribution: PowerUpType[] = [
       'PHASE_WALL', // СТРОГО ОДИН на весь уровень!
       'ROCKET_BOMB',
       'BOMB',
       this.player.blastRange < 4 ? 'RANGE' : 'STORM_CORE',
       'SPEED',
-      'ROCKET_BOMB',
-      'ELEMENT',
-      'SHIELD',
-      'RAM',
-      'FREEZE',
-      'STORM_CORE',
-      'BOMB',
-      'SPEED',
-      'ELEMENT',
-      'FREEZE',
-      'SHIELD',
+      ...(diffTuning.lootDropMult >= 1.0 ? (['SHIELD', 'RAM'] as PowerUpType[]) : (['RAM'] as PowerUpType[])),
     ];
     const countToPlace = Math.min(availableCrates.length, powerUpDistribution.length);
     for (let i = 0; i < countToPlace; i++) {
@@ -1201,20 +1271,20 @@ export class BombergirlEngine {
       this.hiddenPowerUps.set(`${cell.gx},${cell.gy}`, powerUpDistribution[i]);
     }
 
-    // 1 Золотой Энерго-Сундук на этап — даёт +75 энергии эволюции и гарантированный бонус!
+    // 1 Золотой Энерго-Сундук на этап — редкая ценная цель!
     const goldenCandidates = availableCrates.slice(1);
     if (goldenCandidates.length > 0) {
       this.goldenCratePos = goldenCandidates[goldenCandidates.length - 1];
     }
 
-    // Размещаем 3 ВЗРЫВНЫЕ РЕАКТОР-БОЧКИ биома на арене (вне стартового угла, портала и золотого сундука)
+    // Размещаем 2 ВЗРЫВНЫЕ РЕАКТОР-БОЧКИ биома на арене (вне стартового угла, портала и золотого сундука)
     const barrelCandidates = availableCrates.filter(
       (pt) =>
         pt.gx + pt.gy >= 5 &&
         (!this.goldenCratePos || pt.gx !== this.goldenCratePos.gx || pt.gy !== this.goldenCratePos.gy) &&
         !this.hiddenPowerUps.has(`${pt.gx},${pt.gy}`)
     );
-    const barrelCount = Math.min(3, barrelCandidates.length);
+    const barrelCount = Math.min(2, barrelCandidates.length);
     for (let i = 0; i < barrelCount; i++) {
       const bCell = barrelCandidates[i];
       this.grid[bCell.gy][bCell.gx] = TileType.BARREL_EXPLOSIVE;
@@ -1306,10 +1376,11 @@ export class BombergirlEngine {
       [emptyCells[i], emptyCells[j]] = [emptyCells[j], emptyCells[i]];
     }
 
-    // Усиленная плотность врагов: 6 уже на 1-м этапе, 8 на 3-м, и до 14 на старших!
-    // На чётных этапах (каждые 2 уровня: 2, 4, 6, 8, 10...) появляется чудовищный БОСС + крупная свита!
+    const tuning = this.getDifficultyTuning();
+    // Усиленная плотность врагов с учётом выбранного уровня сложности (Лёгкий / Средний / Сложный)
+    // На чётных этапах (каждые 2 уровня: 2, 4, 6, 8, 10...) появляется чудовищный БОСС + свита!
     const isBossStage = stageNum % 2 === 0;
-    const desiredCount = isBossStage
+    const baseDesired = isBossStage
       ? Math.max(5, Math.min(10, 4 + Math.floor(stageNum * 0.55)))
       : stageNum === 1
       ? 6
@@ -1317,7 +1388,11 @@ export class BombergirlEngine {
       ? 8
       : Math.min(14, 7 + Math.floor((stageNum - 1) * 0.8));
 
-    const stageSpeedMult = 1 + Math.min(stageNum - 1, 16) * 0.035;
+    const desiredCount = isBossStage
+      ? Math.max(tuning.minBossEscort, Math.round(baseDesired * tuning.enemyCountMult))
+      : Math.max(tuning.minNormalEnemies, Math.round(baseDesired * tuning.enemyCountMult));
+
+    const stageSpeedMult = (1 + Math.min(stageNum - 1, 16) * 0.035) * tuning.enemySpeedMult;
 
     // Если это этап с БОССОМ — выбираем самую дальнюю клетку от игрока и спавним чудовищного босса
     let bossCell: { gx: number; gy: number } | null = null;
@@ -1378,8 +1453,8 @@ export class BombergirlEngine {
       const variantIndex = bossOrder % bossVariants.length;
       const bossVariant = bossVariants[variantIndex];
       const loopBonus = Math.floor(bossOrder / bossVariants.length);
-      const maxHp = 4 + variantIndex + loopBonus * 2;
-      const bossSpeed = 1.25 + variantIndex * 0.14 + Math.min(0.45, loopBonus * 0.12);
+      const maxHp = Math.max(3, 4 + variantIndex + loopBonus * 2 + tuning.bossHpOffset);
+      const bossSpeed = (1.25 + variantIndex * 0.14 + Math.min(0.45, loopBonus * 0.12)) * tuning.enemySpeedMult;
 
       this.enemies.push({
         id: this.nextEntityId++,
@@ -1581,7 +1656,8 @@ export class BombergirlEngine {
     // УСИЛЕННЫЙ В 5 РАЗ расход энергии с каждой поставленной бомбы (-20⚡, или -10⚡ с Энерго-Реактором)!
     // Без несгораемого порога — энергия и уровень бомб могут падать всё ниже и ниже!
     const bombEnergyCost =
-      this.player.freeBombsTimer > 0 ? 0 : this.hasRelic('ENERGY_REACTOR') ? 10.0 : 20.0;
+      (this.player.freeBombsTimer > 0 ? 0 : this.hasRelic('ENERGY_REACTOR') ? 10.0 : 20.0) *
+      this.getDifficultyTuning().energyDrainMult;
     if (bombEnergyCost > 0 && this.overload.energy > 0) {
       this.overload.energy = Math.max(0, this.overload.energy - bombEnergyCost);
       this.updateOverloadSystem(0);
@@ -1592,7 +1668,7 @@ export class BombergirlEngine {
     this.player.rapidBombTimer = 4.5;
     if (this.player.rapidBombCount >= 5) {
       this.player.rapidBombCount = 0;
-      this.addComboPoints(75);
+      this.addComboPoints(60);
       AudioEngine.playEnergyChime(6);
       this.shockwaves.push({
         x: gx + 0.5,
@@ -1731,7 +1807,8 @@ export class BombergirlEngine {
     if (this.player.dashCooldown > 0) return;
     AudioEngine.unlockAndStart();
 
-    const dashCost = this.player.freeBombsTimer > 0 ? 0 : 12.0;
+    const dashCost =
+      (this.player.freeBombsTimer > 0 ? 0 : 12.0) * this.getDifficultyTuning().energyDrainMult;
     if (dashCost > 0 && this.overload.energy > 0) {
       this.overload.energy = Math.max(0, this.overload.energy - dashCost);
       this.updateOverloadSystem(0);
@@ -1891,8 +1968,7 @@ export class BombergirlEngine {
       this.mission.progress = this.mission.target;
       this.mission.completed = true;
       this.score += 350 * this.stage;
-      // Вместо прямого начисления энергии — рассыпаем 3 Кристалла Энергии рядом с игроком!
-      this.spawnEnergyCrystalBurst(Math.floor(this.player.x), Math.floor(this.player.y), 3, '#FDE047');
+      this.spawnEnergyCrystalBurst(Math.floor(this.player.x), Math.floor(this.player.y), 1, '#FDE047');
       AudioEngine.playTierUpFanfare(Math.min(20, this.overload.tier + 1));
       this.spawnFloatingText(this.player.x, this.player.y - 0.75, I18N[this.lang].missionCompleteToast, '#FDE047');
       this.shockwaves.push({
@@ -1962,9 +2038,51 @@ export class BombergirlEngine {
   }
 
   /**
-   * Открывает экран выбора 1 из 3 бонусов между этапами
+   * Открывает экран выбора 1 из 3 бонусов между этапами и фиксирует реальный перенос прогресса на следующий этап
    */
   private triggerRelicDraft(): void {
+    this.stageMastery += 1;
+    const isRu = this.lang === 'ru';
+    const carryList: string[] = [];
+
+    // Повышение уровня эволюции и прохождение этапа реально усиливают Бомбергёрл на следующем уровне!
+    this.peakTierReached = Math.max(this.peakTierReached, this.overload.tier);
+    carryList.push(
+      isRu
+        ? `⭐ Ранг Мастерства ${this.stageMastery}: +${this.stageMastery * 8}% очков и энергии · +1 🚀 Ракетница`
+        : `⭐ Mastery Rank ${this.stageMastery}: +${this.stageMastery * 8}% score & energy · +1 🚀 Rocket`
+    );
+
+    if (this.peakTierReached >= 2) {
+      const carryEnergy = (this.peakTierReached - 1) * 55;
+      const savedTier = Math.max(1, Math.min(20, Math.floor(carryEnergy / 100) + 1));
+      carryList.push(
+        isRu
+          ? savedTier > 1
+            ? `⚡ Эволюция Ур. ${this.peakTierReached} сохранит стартовый заряд Ур. ${savedTier} (${carryEnergy}⚡)`
+            : `⚡ Эволюция Ур. ${this.peakTierReached} даёт +${carryEnergy}⚡ стартового заряда на следующий этап`
+          : savedTier > 1
+            ? `⚡ Evolution Lv. ${this.peakTierReached} preserves Lv. ${savedTier} start charge (${carryEnergy}⚡)`
+            : `⚡ Evolution Lv. ${this.peakTierReached} carries +${carryEnergy}⚡ start charge into next stage`
+      );
+    }
+    if (this.peakTierReached >= 4) {
+      carryList.push(
+        isRu ? '🛡 За Ур. 4+ эволюции: восстановлен Энергощит на старте' : '🛡 Lv. 4+ bonus: Energy Shield restored on start'
+      );
+    }
+    if (this.peakTierReached >= 8) {
+      carryList.push(
+        isRu ? '⚡ За Ур. 8+ эволюции: 8 сек бесплатных бомб в начале этапа' : '⚡ Lv. 8+ bonus: 8s free bombs on stage start'
+      );
+    }
+    if (this.peakTierReached >= 12) {
+      carryList.push(
+        isRu ? '✨ За Ур. 12+ эволюции: Супер-Заряд + 12 сек ×2 энергии' : '✨ Lv. 12+ bonus: Supercharge + 12s ×2 energy'
+      );
+    }
+    this.nextStageCarryPerks = carryList;
+
     // За победу на этапе с Боссом (каждый 2-й этап) автоматически вручаем Трофей Босса!
     if (this.stage % 2 === 0) {
       this.bossTrophyAwarded = true;
@@ -1995,12 +2113,13 @@ export class BombergirlEngine {
   }
 
   /**
-   * Мгновенно применяет выбранный бонус (1 из 3) и сразу запускает следующий этап
+   * Мгновенно применяет выбранный бонус (1 из 3) и сразу запускает следующий этап с переносом усилений
    */
   public selectDraftChoice(choice: DraftChoice): void {
     if (this.mode !== 'RELIC_DRAFT') return;
     this.draftChoices = [];
     this.bossTrophyAwarded = false;
+    this.nextStageCarryPerks = [];
 
     if (choice.kind === 'RELIC') {
       const relicId = choice.id;
@@ -2019,6 +2138,25 @@ export class BombergirlEngine {
     this.buildArena(this.stage, false);
     this.mode = 'PLAYING';
     PlatformSDK.gameplayStart();
+
+    // Реальный перенос прогресса с предыдущего этапа на новый уровень:
+    const minCarryEnergy = Math.max(0, (this.peakTierReached - 1) * 55);
+    if (this.overload.energy < minCarryEnergy) {
+      this.overload.energy = minCarryEnergy;
+    }
+    this.overload.comboTimer = this.overload.maxComboTime;
+    this.updateOverloadSystem(0);
+
+    if (this.peakTierReached >= 4) {
+      this.player.hasShield = true;
+    }
+    if (this.peakTierReached >= 8) {
+      this.player.freeBombsTimer = Math.max(this.player.freeBombsTimer, 8.0);
+    }
+    if (this.peakTierReached >= 12) {
+      this.player.superchargeReady = true;
+      this.player.superconductorTimer = Math.max(this.player.superconductorTimer, 12.0);
+    }
 
     if (choice.kind === 'RELIC') {
       const relicInfo = I18N[this.lang].relics.find((r) => r.id === choice.id);
@@ -2040,7 +2178,7 @@ export class BombergirlEngine {
           break;
         case 'TACTICAL_KIT':
           this.player.hasShield = true;
-          this.player.freeBombsTimer = 15.0;
+          this.player.freeBombsTimer = Math.max(this.player.freeBombsTimer, 15.0);
           this.spawnFloatingText(this.player.x, this.player.y - 0.55, '🛡 SHIELD + 15s FREE BOMBS!', '#00F5D4');
           break;
         case 'PHANTOM_ENTRY':
@@ -2059,7 +2197,7 @@ export class BombergirlEngine {
           this.spawnFloatingText(this.player.x, this.player.y - 0.55, '🚀 ORBITAL OPENER!', '#FB923C');
           break;
         case 'CRYO_OPENER':
-          this.player.superconductorTimer = 15.0;
+          this.player.superconductorTimer = Math.max(this.player.superconductorTimer, 15.0);
           for (const enemy of this.enemies) {
             enemy.stunTimer = Math.max(enemy.stunTimer, 8.0);
             enemy.hitFlash = 0.35;
@@ -2368,8 +2506,11 @@ export class BombergirlEngine {
         this.overload.comboTimer = 0;
       }
     } else if (this.overload.energy > 0) {
-      // Сильный спад энергии при простое — уровень падает всё ниже и ниже, если не собирать кристаллы и не ставить 5 бомб подряд!
-      this.overload.energy = Math.max(0, this.overload.energy - dt * 14);
+      // Сильный спад энергии при простое (масштабируется уровнем сложности)
+      this.overload.energy = Math.max(
+        0,
+        this.overload.energy - dt * 14 * this.getDifficultyTuning().energyDrainMult
+      );
     }
 
     this.overload.gauge = Math.min(100, (this.overload.energy / 2000) * 100);
@@ -2398,7 +2539,8 @@ export class BombergirlEngine {
         const perk = strings.tierPerks[this.overload.tier - 1] || '';
         const color = TIER_STYLES[this.overload.tier].accent;
 
-        // Каждое повышение уровня даёт фанфары + Суперзаряд следующей бомбы!
+        // Каждое повышение уровня даёт фанфары + Суперзаряд следующей бомбы и повышает пик эволюции!
+        this.peakTierReached = Math.max(this.peakTierReached, this.overload.tier);
         AudioEngine.playTierUpFanfare(this.overload.tier);
         this.player.superchargeReady = true;
 
@@ -2429,9 +2571,11 @@ export class BombergirlEngine {
   }
 
   private addComboPoints(amount: number): void {
-    const mult = this.player.superconductorTimer > 0 ? 2.0 : 1.0;
+    const shrineMult = this.player.superconductorTimer > 0 ? 2.0 : 1.0;
+    const masteryMult = 1 + this.stageMastery * 0.08;
+    const diffMult = this.getDifficultyTuning().energyGainMult;
     const prevEnergy = this.overload.energy;
-    this.overload.energy = Math.min(2000, this.overload.energy + amount * mult);
+    this.overload.energy = Math.min(2000, this.overload.energy + amount * shrineMult * masteryMult * diffMult);
     // На максимальном 20-м уровне повторное заполнение шкалы до 100% заряжает Суперзаряд!
     if (this.overload.tier >= 20 && prevEnergy < 2000 && this.overload.energy >= 2000 && !this.player.superchargeReady) {
       this.player.superchargeReady = true;
@@ -2981,13 +3125,8 @@ export class BombergirlEngine {
     if (tier >= 4 && !harmlessToPlayer) {
       this.player.speedBoostTimer = Math.max(this.player.speedBoostTimer, 1.8);
     }
-    // Ур. 10+ (Индиго-Резонанс): цепной взрыв выбрасывает дополнительный Кристалл Энергии
-    if (tier >= 10 && bomb.isChainTriggered) {
-      this.spawnEnergyCrystalBurst(bomb.gx, bomb.gy, 1, '#818CF8');
-    }
-    // Суперзаряженная бомба после повышения уровня: золотая волна и Кристалл Энергии
+    // Суперзаряженная бомба: золотая ударная волна
     if (bomb.supercharged) {
-      this.spawnEnergyCrystalBurst(bomb.gx, bomb.gy, 1, '#FEF08A');
       this.shockwaves.push({
         x: bomb.gx + 0.5,
         y: bomb.gy + 0.5,
@@ -3000,7 +3139,7 @@ export class BombergirlEngine {
     }
 
     if (isTsar) {
-      this.spawnEnergyCrystalBurst(bomb.gx, bomb.gy, 2, '#FDE047');
+      this.spawnEnergyCrystalBurst(bomb.gx, bomb.gy, 1, '#FDE047');
       this.spawnFloatingText(bomb.gx + 0.5, bomb.gy - 0.65, I18N[this.lang].tsarBlastToast, '#FDE047');
       this.shockwaves.push({
         x: bomb.gx + 0.5,
@@ -3154,8 +3293,10 @@ export class BombergirlEngine {
       }
       this.advanceMission('STREAK', this.player.precisionStreak, true);
 
-      if (this.player.precisionStreak >= 2) {
+      if (this.player.precisionStreak >= 3 && this.player.precisionStreak % 2 === 1) {
         this.spawnEnergyCrystalBurst(bomb.gx, bomb.gy, 1, '#38BDF8');
+      }
+      if (this.player.precisionStreak >= 2) {
         this.spawnFloatingText(
           bomb.gx + 0.5,
           bomb.gy - 0.72,
@@ -3272,25 +3413,16 @@ export class BombergirlEngine {
       }
     }
 
-    // Затягивающая комбо-награда: попадание по 2+ объектам оставляет Кристалл Энергии, а 3+ даёт КОМБО-бонус!
-    if (hitsThisBlast >= 2 && blastCellsThisDetonation.length > 0) {
-      const orbCell =
-        blastCellsThisDetonation.find(
-          (c) =>
-            this.grid[c.gy][c.gx] === TileType.EMPTY &&
-            !(c.gx === this.portalPos.gx && c.gy === this.portalPos.gy) &&
-            !this.powerUps.some((p) => p.gx === c.gx && p.gy === c.gy) &&
-            !this.energyOrbs.some((o) => o.gx === c.gx && o.gy === c.gy)
-        ) || null;
-      if (orbCell) {
-        this.spawnEnergyOrb(orbCell.gx, orbCell.gy, style.accent);
-      }
-    }
+    // Затягивающая комбо-награда: попадание по 3+ целям даёт КОМБО-очки, а 4+ цели (или редкий шанс) роняют 1 Кристалл Энергии!
     if (hitsThisBlast >= 3) {
-      this.score += 180;
-      this.spawnEnergyCrystalBurst(bomb.gx, bomb.gy, 1, '#FDE047');
+      const tuning = this.getDifficultyTuning();
+      this.score += Math.round(180 * tuning.scoreMult);
       const comboText = I18N[this.lang].comboHitLabel.replace('{n}', String(hitsThisBlast));
-      this.spawnFloatingText(bomb.gx + 0.5, bomb.gy - 0.55, comboText, '#FDE047');
+      this.spawnFloatingText(bomb.gx + 0.5, bomb.gy - 0.55, `${comboText} ×${hitsThisBlast}`, '#FDE047');
+
+      if (hitsThisBlast >= 4 || Math.random() < 0.25 * tuning.lootDropMult) {
+        this.spawnEnergyCrystalBurst(bomb.gx, bomb.gy, 1, '#FDE047');
+      }
     }
   }
 
@@ -3374,12 +3506,12 @@ export class BombergirlEngine {
       target.stunTimer = Math.max(target.stunTimer, 2.4);
     }
 
-    // Оставляет 2 Кристалла Энергии рядом с местом взрыва бочки
-    this.spawnEnergyCrystalBurst(gx, gy, hasChainRelic ? 3 : 2, biome.barrelRing);
+    // Оставляет 1 Кристалл Энергии рядом с местом взрыва бочки (2 с реликвией)
+    this.spawnEnergyCrystalBurst(gx, gy, hasChainRelic ? 2 : 1, biome.barrelRing);
   }
 
   private spawnEnergyOrb(gx: number, gy: number, color: string): void {
-    if (this.energyOrbs.length >= 18) return;
+    if (this.energyOrbs.length >= 8) return;
     if (this.energyOrbs.some((o) => o.gx === gx && o.gy === gy)) return;
     this.energyOrbs.push({
       id: this.nextEntityId++,
@@ -3589,7 +3721,7 @@ export class BombergirlEngine {
     this.showScreenBanner('APOCALYPSE', I18N[this.lang].apocalypseBanner, 2.8);
     this.shakeIntensity = Math.max(this.shakeIntensity, 22);
     this.hitstopTimer = 0.06;
-    this.spawnEnergyCrystalBurst(bomb.gx, bomb.gy, 4, '#C084FC');
+    this.spawnEnergyCrystalBurst(bomb.gx, bomb.gy, 1, '#C084FC');
     this.spawnFloatingText(bomb.gx + 0.5, bomb.gy - 0.65, `⚡ ${I18N[this.lang].apocalypseBanner}`, '#E9D5FF');
 
     // Тройная грозовая волна в эпицентре
@@ -4211,7 +4343,7 @@ export class BombergirlEngine {
     if (isGolden) {
       AudioEngine.playTierUpFanfare(Math.min(20, this.overload.tier + 1));
       this.spawnFloatingText(gx + 0.5, gy - 0.35, I18N[this.lang].goldenChestHit, '#FDE047');
-      this.spawnEnergyCrystalBurst(gx, gy, 2, '#FDE047');
+      this.spawnEnergyCrystalBurst(gx, gy, 1, '#FDE047');
       this.shockwaves.push({
         x: gx + 0.5,
         y: gy + 0.5,
@@ -4229,9 +4361,10 @@ export class BombergirlEngine {
 
     this.advanceMission('CRATES', 1);
 
-    // Ур. 5+ (Изумрудный Поток): +18% повышенный шанс бонусов из ящиков + CRATE_ALCHEMIST (+25%)
-    const alchemistBoost = this.collectedRelics.includes('CRATE_ALCHEMIST') ? 0.25 : 0;
-    const lootChance = (effectiveTier >= 5 ? 0.42 : 0.26) + alchemistBoost;
+    // Сбалансированный редкий дроп — каждый выпавший предмет по-настоящему ценен!
+    const diffLootMult = this.getDifficultyTuning().lootDropMult;
+    const alchemistBoost = this.collectedRelics.includes('CRATE_ALCHEMIST') ? 0.12 : 0;
+    const lootChance = ((effectiveTier >= 5 ? 0.11 : 0.06) + alchemistBoost) * diffLootMult;
     const hiddenType = this.hiddenPowerUps.get(key);
     let droppedPowerUp = false;
     if (hiddenType) {
@@ -4259,8 +4392,7 @@ export class BombergirlEngine {
       droppedPowerUp = true;
     }
 
-    // Щедрое выпадение Кристаллов Энергии из ящиков (главный источник восстановления энергии!)
-    const orbChance = Math.min(0.85, 0.52 + alchemistBoost);
+    const orbChance = Math.min(0.45, (0.16 + alchemistBoost) * diffLootMult);
     if (!droppedPowerUp && Math.random() < orbChance && !(gx === this.portalPos.gx && gy === this.portalPos.gy)) {
       this.spawnEnergyOrb(gx, gy, TIER_STYLES[effectiveTier].accent);
     }
@@ -4390,7 +4522,9 @@ export class BombergirlEngine {
             } else {
               AudioEngine.playBossHit();
               this.score += 120 * dmg;
-              this.spawnEnergyCrystalBurst(egx, egy, 1, '#FB7185');
+              if (Math.random() < 0.5) {
+                this.spawnEnergyCrystalBurst(egx, egy, 1, '#FB7185');
+              }
               this.spawnFloatingText(
                 enemy.x,
                 enemy.y - 0.55,
@@ -4462,7 +4596,7 @@ export class BombergirlEngine {
       // ЭПИЧНАЯ ПОБЕДА НАД БОССОМ!
       AudioEngine.playBossDefeated();
       this.shakeIntensity = 20;
-      const bossScore = 1000 * this.stage;
+      const bossScore = Math.round(1000 * this.stage * this.getDifficultyTuning().scoreMult);
       this.score += bossScore;
 
       if (this.score > this.bestScore) {
@@ -4485,7 +4619,7 @@ export class BombergirlEngine {
           bobPhase: 0,
         });
       }
-      this.spawnEnergyCrystalBurst(egx, egy, 5, '#FDE047');
+      this.spawnEnergyCrystalBurst(egx, egy, 2, '#FDE047');
 
       this.shockwaves.push({
         x: enemy.x,
@@ -4542,7 +4676,7 @@ export class BombergirlEngine {
     // Ур. 17 Радужная Призма даёт 2.8x, Ур. 20 Астральный Шторм даёт 3.5x!
     const tierMult = tier === 20 ? 3.5 : tier >= 17 ? 2.8 : 1 + (tier - 1) * 0.11;
     const titanMinionMult = enemy.type === 'MINION' && this.collectedRelics.includes('TITAN_HUNTER') ? 1.4 : 1.0;
-    const earned = Math.floor(basePts * tierMult * titanMinionMult);
+    const earned = Math.floor(basePts * tierMult * titanMinionMult * this.getDifficultyTuning().scoreMult);
 
     this.score += earned;
     const hasSiphon = this.hasRelic('ENERGY_SIPHON');
@@ -4550,9 +4684,10 @@ export class BombergirlEngine {
       this.player.speedBoostTimer = Math.max(this.player.speedBoostTimer, 1.8);
     }
 
+    const enemyDropMult = this.getDifficultyTuning().lootDropMult;
     if (
       enemy.type !== 'MINION' &&
-      Math.random() < 0.28 &&
+      Math.random() < 0.14 * enemyDropMult &&
       !this.powerUps.some((p) => p.gx === egx && p.gy === egy) &&
       !(egx === this.portalPos.gx && egy === this.portalPos.gy)
     ) {
@@ -4565,12 +4700,14 @@ export class BombergirlEngine {
         type: this.pickRandomPowerUp(),
         bobPhase: 0,
       });
-    } else if (!(egx === this.portalPos.gx && egy === this.portalPos.gy)) {
-      // Гарантированный Кристалл Энергии с поверженного врага (и 2 кристалла с Сифоном Энергии!)
+    } else if (
+      !(egx === this.portalPos.gx && egy === this.portalPos.gy) &&
+      ((enemy.type !== 'MINION' && Math.random() < 0.55 * enemyDropMult) || (enemy.type === 'MINION' && hasSiphon && Math.random() < 0.3))
+    ) {
       this.spawnEnergyCrystalBurst(
         egx,
         egy,
-        hasSiphon ? 2 : 1,
+        1,
         enemy.minionColor || TIER_STYLES[tier].accent
       );
     }
@@ -4968,8 +5105,8 @@ export class BombergirlEngine {
     }
     this.powerUps = remaining;
 
-    // Стационарные Кристаллы Энергии (+38⚡ или +52⚡ энергии эволюции с реликвией ENERGY_REACTOR)
-    const crystalEnergy = this.collectedRelics.includes('ENERGY_REACTOR') ? 52 : 38;
+    // Стационарные Кристаллы Энергии (+30⚡ или +40⚡ энергии эволюции с реликвией ENERGY_REACTOR)
+    const crystalEnergy = this.collectedRelics.includes('ENERGY_REACTOR') ? 40 : 30;
     const remainingOrbs: EnergyOrb[] = [];
     for (const orb of this.energyOrbs) {
       const dist = Math.hypot(this.player.x - orb.x, this.player.y - orb.y);
@@ -4997,7 +5134,6 @@ export class BombergirlEngine {
         this.shrine.active = false;
         AudioEngine.playShrineBlessing();
         this.score += 200;
-        this.spawnEnergyCrystalBurst(this.shrine.gx, this.shrine.gy, 2, '#38BDF8');
         this.advanceMission('SHRINE', 1);
 
         let toastText = I18N[this.lang].shrineFreeBombs;
@@ -5099,7 +5235,6 @@ export class BombergirlEngine {
         break;
       case 'ELEMENT':
         this.player.lightningBoosterTimer = Math.max(this.player.lightningBoosterTimer, 14);
-        this.spawnEnergyCrystalBurst(item.gx, item.gy, 1, '#38BDF8');
         AudioEngine.playPowerup(true);
         AudioEngine.playElectricZap();
         this.spawnFloatingText(item.x, item.y - 0.3, strings.powerupElement, '#38BDF8');
@@ -5129,7 +5264,7 @@ export class BombergirlEngine {
         break;
       case 'STORM_CORE':
         this.score += 300;
-        this.spawnEnergyCrystalBurst(item.gx, item.gy, 2, '#FDE047');
+        this.spawnEnergyCrystalBurst(item.gx, item.gy, 1, '#FDE047');
         for (const enemy of this.enemies) {
           if (Math.hypot(enemy.x - this.player.x, enemy.y - this.player.y) <= 5.5) {
             enemy.stunTimer = Math.max(enemy.stunTimer, 3.5);
@@ -5156,7 +5291,6 @@ export class BombergirlEngine {
           this.spawnFloatingText(item.x, item.y - 0.3, strings.powerupRam, '#FB923C');
         } else {
           this.score += 250;
-          this.spawnEnergyCrystalBurst(item.gx, item.gy, 1, '#FDE047');
           AudioEngine.playPowerup(true);
           this.spawnFloatingText(item.x, item.y - 0.3, strings.powerupRamBoost, '#FDE047');
         }
@@ -5310,6 +5444,7 @@ export class BombergirlEngine {
       : null;
 
     this.callbacks.onHudUpdate({
+      difficulty: this.difficulty,
       score: this.score,
       bestScore: this.bestScore,
       stage: this.stage,
@@ -5344,6 +5479,8 @@ export class BombergirlEngine {
       draftChoices: [...this.draftChoices],
       draftRerollsLeft: this.draftRerollsLeft,
       bossTrophyAwarded: this.bossTrophyAwarded,
+      stageMastery: this.stageMastery,
+      nextStageCarryPerks: [...this.nextStageCarryPerks],
       tsarBombProgress: this.player.bombsPlacedCount % 10,
       apocalypseBombProgress: this.player.bombsPlacedCount % 50,
       rocketBombs: this.player.rocketBombs,

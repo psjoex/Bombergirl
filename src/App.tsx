@@ -1,13 +1,16 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AudioEngine } from './audioEngine';
 import { BombergirlEngine, HudSnapshot } from './gameEngine';
-import { I18N, LangCode, PlatformSDK } from './platformSDK';
+import { DifficultyLevel, I18N, LangCode, PlatformSDK } from './platformSDK';
+
+const DIFFICULTY_STORAGE_KEY = 'bombergirl_difficulty_v1';
 
 const INITIAL_HUD: HudSnapshot = {
   score: 0,
   bestScore: 0,
   stage: 1,
   biomeIndex: 0,
+  difficulty: 'NORMAL',
   enemiesRemaining: 3,
   comboGauge: 0,
   nextTierProgress: 0,
@@ -37,6 +40,8 @@ const INITIAL_HUD: HudSnapshot = {
   draftChoices: [],
   draftRerollsLeft: 1,
   bossTrophyAwarded: false,
+  stageMastery: 0,
+  nextStageCarryPerks: [],
   tsarBombProgress: 0,
   apocalypseBombProgress: 0,
   rocketBombs: 2,
@@ -49,6 +54,7 @@ export default function App() {
   const engineRef = useRef<BombergirlEngine | null>(null);
 
   const [lang, setLang] = useState<LangCode>(() => PlatformSDK.detectLanguage());
+  const [difficulty, setDifficulty] = useState<DifficultyLevel>('NORMAL');
   const [uiState, setUiState] = useState<'TITLE' | 'PLAYING' | 'PAUSED' | 'GAME_OVER' | 'RELIC_DRAFT'>('TITLE');
   const [hud, setHud] = useState<HudSnapshot>(() => ({
     ...INITIAL_HUD,
@@ -122,6 +128,13 @@ export default function App() {
       lang
     );
     engineRef.current = engine;
+
+    void PlatformSDK.loadProgress(DIFFICULTY_STORAGE_KEY).then((savedDiff) => {
+      if (savedDiff === 'EASY' || savedDiff === 'NORMAL' || savedDiff === 'HARD') {
+        setDifficulty(savedDiff);
+        engine.setDifficulty(savedDiff);
+      }
+    });
 
     // Главный цикл 60 FPS
     let animId = 0;
@@ -216,6 +229,12 @@ export default function App() {
     };
   }, []);
 
+  const handleSelectDifficulty = (nextDiff: DifficultyLevel) => {
+    setDifficulty(nextDiff);
+    engineRef.current?.setDifficulty(nextDiff);
+    void PlatformSDK.saveProgress(DIFFICULTY_STORAGE_KEY, nextDiff);
+  };
+
   const handleToggleLanguage = () => {
     const nextLang: LangCode = lang === 'ru' ? 'en' : 'ru';
     setLang(nextLang);
@@ -229,6 +248,7 @@ export default function App() {
 
   const handleStartGame = () => {
     if (!engineRef.current) return;
+    engineRef.current.setDifficulty(difficulty);
     engineRef.current.startNewGame();
     setUiState('PLAYING');
   };
@@ -368,6 +388,11 @@ export default function App() {
     20: 'from-sky-300 via-violet-400 to-fuchsia-300',
   };
   const tierAccentClass = tierGradients[hud.weaponTier] || tierGradients[1];
+  const activeDifficultyInfo =
+    t.difficultyOptions.find((opt) => opt.id === (uiState === 'TITLE' ? difficulty : hud.difficulty)) ||
+    t.difficultyOptions[1];
+  const nextChapter =
+    t.storyChapters[Math.floor(hud.stage / 2) % t.storyChapters.length] || t.storyChapters[0];
 
   return (
     <div className="relative w-screen h-screen overflow-hidden bg-[#070A12] select-none touch-none">
@@ -390,6 +415,17 @@ export default function App() {
                 <span className="hidden lg:inline-block ml-1 px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700/80 text-[10px] font-bold text-cyan-200">
                   {t.biomeNames[hud.biomeIndex] || t.biomeNames[0]}
                 </span>
+                <span className="hidden md:inline-block px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700/80 text-[10px] font-bold text-slate-200">
+                  {activeDifficultyInfo.icon} {activeDifficultyInfo.title}
+                </span>
+                {hud.stageMastery > 0 && (
+                  <span
+                    className="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-400/50 text-[10px] font-black text-amber-300"
+                    title={`+${hud.stageMastery * 8}%`}
+                  >
+                    ⭐×{hud.stageMastery}
+                  </span>
+                )}
               </div>
 
               <span className="text-slate-700" aria-hidden="true">
@@ -442,7 +478,7 @@ export default function App() {
                       ? 'text-cyan-300 font-black animate-pulse'
                       : 'text-sky-300 font-bold'
                   }
-                  title="5 бомб подряд — восстановление +75⚡ энергии!"
+                  title="5 бомб подряд — восстановление +60⚡ энергии!"
                 >
                   🔋{hud.rapidBombStreak}/5
                 </span>
@@ -828,10 +864,10 @@ export default function App() {
             </button>
           </div>
 
-          <div className="w-full max-w-lg bg-slate-900/95 border border-slate-800 rounded-2xl p-6 sm:p-8 shadow-2xl text-center">
+          <div className="w-full max-w-xl max-h-[94vh] overflow-y-auto bg-slate-900/95 border border-slate-800 rounded-2xl p-5 sm:p-7 shadow-2xl text-center">
             {/* Кастомная векторная SVG-эмблема Бомбергёрл и логотип */}
-            <div className="mx-auto mb-4 w-20 h-20 flex items-center justify-center rounded-2xl bg-slate-950 border border-cyan-400/40 shadow-inner">
-              <svg viewBox="0 0 80 80" className="w-16 h-16">
+            <div className="mx-auto mb-3 w-16 h-16 flex items-center justify-center rounded-2xl bg-slate-950 border border-cyan-400/40 shadow-inner">
+              <svg viewBox="0 0 80 80" className="w-13 h-13">
                 <defs>
                   <radialGradient id="bombGlow" cx="50%" cy="50%" r="50%">
                     <stop offset="0%" stopColor="#00F5D4" />
@@ -860,23 +896,74 @@ export default function App() {
             <h1 className="text-3xl sm:text-4xl font-black tracking-tight text-white">
               {t.titleMain}
             </h1>
-            <p className="mt-1 text-base sm:text-lg font-extrabold tracking-widest text-transparent bg-clip-text bg-gradient-to-r from-cyan-300 via-fuchsia-400 to-amber-300">
+            <p className="mt-0.5 text-sm sm:text-base font-extrabold tracking-widest text-transparent bg-clip-text bg-gradient-to-r from-cyan-300 via-fuchsia-400 to-amber-300">
               {t.titleSub}
             </p>
 
             {/* Рекорд игрока */}
             {hud.bestScore > 0 && (
-              <div className="mt-3 text-xs font-bold text-amber-300 tabular-nums">
+              <div className="mt-2 text-xs font-bold text-amber-300 tabular-nums">
                 {t.bestScore}: {hud.bestScore}
               </div>
             )}
 
-            {/* Ступени Эволюции Оружия (20 уникальных уровней мощности) */}
-            <div className="mt-5 grid grid-cols-3 gap-2 text-left bg-slate-950/90 border border-slate-800/90 rounded-xl p-3">
+            {/* Сюжетная завязка: Глава I */}
+            <div className="mt-3.5 text-left rounded-xl bg-slate-950/85 border border-cyan-500/30 px-3.5 py-2.5">
+              <div className="flex items-center justify-between gap-2 text-[10px] font-black tracking-wider text-cyan-300">
+                <span>📡 {t.storyBriefPrefix}</span>
+                <span className="text-slate-400">{t.storyChapters[0].title}</span>
+              </div>
+              <p className="mt-1 text-xs text-slate-200 leading-relaxed">
+                {t.storyChapters[0].brief}
+              </p>
+            </div>
+
+            {/* Выбор из 3 уровней сложности: Новичок, Бывалый, Кошмар */}
+            <div className="mt-3.5 text-left">
+              <div className="text-[11px] font-extrabold tracking-wider text-slate-400 mb-2">
+                {t.difficultyLabel}
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                {t.difficultyOptions.map((opt) => {
+                  const selected = difficulty === opt.id;
+                  const activeClasses =
+                    opt.id === 'EASY'
+                      ? 'border-emerald-400 bg-emerald-950/55 shadow-[0_0_16px_rgba(52,211,153,0.22)]'
+                      : opt.id === 'HARD'
+                      ? 'border-rose-400 bg-rose-950/55 shadow-[0_0_16px_rgba(251,113,133,0.24)]'
+                      : 'border-cyan-400 bg-cyan-950/55 shadow-[0_0_16px_rgba(56,189,248,0.22)]';
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => handleSelectDifficulty(opt.id)}
+                      className={`rounded-xl border p-2.5 text-left transition-all cursor-pointer active:scale-95 ${
+                        selected
+                          ? activeClasses
+                          : 'border-slate-800 bg-slate-950/80 hover:border-slate-600'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="text-xs font-black text-white">
+                          {opt.icon} {opt.title}
+                        </span>
+                        {selected && (
+                          <span className="text-[10px] font-black text-cyan-300">✓</span>
+                        )}
+                      </div>
+                      <p className="mt-1 text-[11px] text-slate-300 leading-snug">{opt.desc}</p>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Ступени Эволюции Оружия */}
+            <div className="mt-3.5 grid grid-cols-3 gap-2 text-left bg-slate-950/90 border border-slate-800/90 rounded-xl p-2.5">
               <div>
                 <div className="text-xs font-black text-amber-400">🌈 LV. 1–18</div>
                 <div className="text-[11px] text-slate-300 leading-snug mt-0.5">
-                  {lang === 'ru' ? 'Все цвета + спец-эффекты' : 'Full spectrum + perks'}
+                  {lang === 'ru' ? 'Цвета + спец-перки' : 'Full spectrum + perks'}
                 </div>
               </div>
               <div>
@@ -888,7 +975,7 @@ export default function App() {
               <div>
                 <div className="text-xs font-black text-sky-300">✨ LV. 20</div>
                 <div className="text-[11px] text-slate-300 leading-snug mt-0.5">
-                  {lang === 'ru' ? 'Сине-фиолет. Шторм' : 'Blue-Violet Storm'}
+                  {lang === 'ru' ? 'Астральный Шторм' : 'Astral Storm'}
                 </div>
               </div>
             </div>
@@ -897,13 +984,13 @@ export default function App() {
             <button
               type="button"
               onClick={handleStartGame}
-              className="mt-6 w-full py-3.5 px-6 rounded-xl bg-gradient-to-r from-cyan-400 via-sky-400 to-indigo-500 hover:from-cyan-300 hover:to-indigo-400 text-slate-950 font-black text-lg tracking-wide shadow-xl transition-transform active:scale-95 cursor-pointer"
+              className="mt-4 w-full py-3.5 px-6 rounded-xl bg-gradient-to-r from-cyan-400 via-sky-400 to-indigo-500 hover:from-cyan-300 hover:to-indigo-400 text-slate-950 font-black text-lg tracking-wide shadow-xl transition-transform active:scale-95 cursor-pointer"
             >
               ▶ {t.playBtn}
             </button>
 
             {/* Строка подсказки управления */}
-            <p className="mt-4 text-xs text-slate-400">
+            <p className="mt-3 text-[11px] text-slate-400">
               {isTouchMode ? t.controlsHintMobile : t.controlsHintDesktop}
             </p>
           </div>
@@ -933,9 +1020,32 @@ export default function App() {
             </h2>
             <p className="mt-1 text-xs sm:text-sm text-slate-300">{t.relicDraftSub}</p>
 
+            {/* Сюжетная сводка следующей главы / биома */}
+            <div className="mt-3.5 rounded-xl bg-slate-950/85 border border-cyan-500/35 px-4 py-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-black text-cyan-300">
+                <span>📡 {t.storyBriefPrefix}</span>
+                <span className="text-slate-300">{nextChapter.title}</span>
+              </div>
+              <p className="mt-1 text-xs text-slate-200 leading-relaxed">{nextChapter.brief}</p>
+            </div>
+
+            {/* Реальные бонусы переноса уровня эволюции и мастерства на следующий этап */}
+            {hud.nextStageCarryPerks.length > 0 && (
+              <div className="mt-3 rounded-xl bg-emerald-950/40 border border-emerald-400/40 px-4 py-2.5">
+                <div className="text-[11px] font-black tracking-wide text-emerald-300">
+                  {t.nextStageCarryTitle}
+                </div>
+                <ul className="mt-1.5 space-y-1 text-xs text-emerald-100">
+                  {hud.nextStageCarryPerks.map((perk, idx) => (
+                    <li key={idx}>{perk}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
             {/* Трофей Босса (автоматически выдаётся после каждого чётного этапа с Боссом) */}
             {hud.bossTrophyAwarded && (
-              <div className="mt-4 px-4 py-2.5 rounded-xl bg-amber-950/60 border border-amber-400/50 text-xs sm:text-sm font-bold text-amber-200">
+              <div className="mt-3 px-4 py-2.5 rounded-xl bg-amber-950/60 border border-amber-400/50 text-xs sm:text-sm font-bold text-amber-200">
                 {t.bossTrophyBanner}
               </div>
             )}
@@ -1007,7 +1117,8 @@ export default function App() {
           <div className="w-full max-w-sm bg-slate-900 border border-slate-800 rounded-2xl p-6 text-center shadow-2xl">
             <h2 className="text-2xl font-black text-white">{t.pauseTitle}</h2>
             <p className="mt-1 text-xs text-slate-400 tabular-nums">
-              {t.stage} {hud.stage} · {t.score}: {hud.score}
+              {t.stage} {hud.stage} · {t.score}: {hud.score} · {activeDifficultyInfo.icon} {activeDifficultyInfo.title}
+              {hud.stageMastery > 0 ? ` · ⭐×${hud.stageMastery}` : ''}
             </p>
 
             <div className="mt-6 flex flex-col gap-3">
@@ -1041,7 +1152,10 @@ export default function App() {
             <h2 className="text-2xl sm:text-3xl font-black text-rose-400">
               {t.gameOverTitle}
             </h2>
-            <p className="mt-1 text-xs sm:text-sm text-slate-400">{t.gameOverSub}</p>
+            <p className="mt-1 text-xs sm:text-sm text-slate-400">
+              {t.gameOverSub} · {activeDifficultyInfo.icon} {activeDifficultyInfo.title}
+              {hud.stageMastery > 0 ? ` · ⭐×${hud.stageMastery}` : ''}
+            </p>
 
             <div className="mt-5 flex items-center justify-around bg-slate-950 border border-slate-800 rounded-xl py-3 px-4 tabular-nums">
               <div>
