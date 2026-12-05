@@ -18,11 +18,14 @@ const INITIAL_HUD: HudSnapshot = {
   weaponTier: 1,
   superchargeReady: false,
   isEnraged: false,
-  maxBombs: 2,
+  maxBombs: 1,
   blastRange: 1,
   speedLevel: 1,
-  hasShield: true,
+  hasShield: false,
   hasRam: false,
+  hasBombKick: false,
+  catalystReady: false,
+  overdriveLeft: 0,
   phaseWallLeft: 0,
   lightningBoosterLeft: 0,
   portalOpen: false,
@@ -36,17 +39,17 @@ const INITIAL_HUD: HudSnapshot = {
     target: 2,
     completed: false,
   },
+  blitzContract: null,
+  activeModifiers: [],
+  activeSynergies: [],
   collectedRelics: [],
   draftChoices: [],
   draftRerollsLeft: 1,
   bossTrophyAwarded: false,
   stageMastery: 0,
   nextStageCarryPerks: [],
-  tsarBombProgress: 0,
-  apocalypseBombProgress: 0,
-  rocketBombs: 2,
-  rapidBombStreak: 0,
-  activeBanner: null,
+  rocketBombs: 0,
+  trapNotice: null,
 };
 
 export default function App() {
@@ -367,24 +370,24 @@ export default function App() {
 
   const tierGradients: Record<number, string> = {
     1: 'from-orange-600 via-orange-400 to-amber-300',
-    2: 'from-amber-600 via-amber-400 to-yellow-300',
-    3: 'from-yellow-500 via-yellow-300 to-amber-100',
-    4: 'from-lime-600 via-lime-400 to-green-200',
-    5: 'from-emerald-600 via-emerald-400 to-teal-200',
-    6: 'from-teal-500 via-teal-300 to-cyan-200',
-    7: 'from-cyan-600 via-cyan-300 to-sky-100',
-    8: 'from-blue-600 via-blue-400 to-sky-300',
-    9: 'from-sky-500 via-cyan-300 to-indigo-400',
+    2: 'from-yellow-500 via-amber-400 to-yellow-200',
+    3: 'from-amber-600 via-amber-400 to-yellow-300',
+    4: 'from-lime-600 via-lime-400 to-emerald-300',
+    5: 'from-emerald-600 via-emerald-400 to-teal-300',
+    6: 'from-teal-600 via-teal-400 to-cyan-300',
+    7: 'from-cyan-600 via-cyan-400 to-sky-300',
+    8: 'from-sky-600 via-sky-400 to-blue-300',
+    9: 'from-blue-600 via-blue-400 to-indigo-300',
     10: 'from-indigo-600 via-indigo-400 to-violet-300',
     11: 'from-violet-600 via-purple-400 to-fuchsia-300',
     12: 'from-fuchsia-600 via-fuchsia-400 to-pink-300',
-    13: 'from-pink-600 via-pink-400 to-rose-200',
-    14: 'from-red-700 via-red-500 to-rose-200',
-    15: 'from-rose-600 via-rose-400 to-amber-300',
-    16: 'from-slate-400 via-white to-cyan-200',
-    17: 'from-rose-400 via-amber-300 to-cyan-400',
+    13: 'from-pink-600 via-pink-400 to-rose-300',
+    14: 'from-red-700 via-red-500 to-rose-400',
+    15: 'from-rose-700 via-rose-500 to-amber-300',
+    16: 'from-slate-400 via-slate-100 to-sky-300',
+    17: 'from-rose-500 via-amber-400 via-emerald-400 to-sky-400',
     18: 'from-amber-500 via-yellow-300 to-white',
-    19: 'from-zinc-950 via-purple-700 to-zinc-900',
+    19: 'from-slate-950 via-purple-800 to-fuchsia-500',
     20: 'from-sky-300 via-violet-400 to-fuchsia-300',
   };
   const tierAccentClass = tierGradients[hud.weaponTier] || tierGradients[1];
@@ -462,63 +465,43 @@ export default function App() {
                 <span className="text-amber-300" title="Максимум бомб">
                   💣×{hud.maxBombs}
                 </span>
-                <span
-                  className={
-                    hud.rocketBombs > 0
-                      ? 'text-orange-300 font-black'
-                      : 'text-slate-500 font-semibold'
-                  }
-                  title="Бомбы-ракетницы (выпускают 4 самонаводящиеся ракеты)"
-                >
-                  🚀×{hud.rocketBombs}
-                </span>
-                <span
-                  className={
-                    hud.rapidBombStreak >= 3
-                      ? 'text-cyan-300 font-black animate-pulse'
-                      : 'text-sky-300 font-bold'
-                  }
-                  title="5 бомб подряд — восстановление +60⚡ энергии!"
-                >
-                  🔋{hud.rapidBombStreak}/5
-                </span>
-                <span
-                  className={
-                    hud.tsarBombProgress === 9 && hud.apocalypseBombProgress !== 49
-                      ? 'text-yellow-300 font-black animate-pulse'
-                      : 'text-rose-300 font-bold'
-                  }
-                  title="Каждая 10-я бомба — Царь-Бомба (от стены до стены сквозь все препятствия)"
-                >
-                  ☢{' '}
-                  {hud.tsarBombProgress === 9 && hud.apocalypseBombProgress !== 49
-                    ? t.tsarReadyBadge
-                    : `${hud.tsarBombProgress}/10`}
-                </span>
-                <span
-                  className={
-                    hud.apocalypseBombProgress === 49
-                      ? 'text-fuchsia-300 font-black animate-pulse'
-                      : 'text-violet-300 font-bold'
-                  }
-                  title="Каждая 50-я бомба — Штормовой Апокалипсис (молнии Зевса по всей арене, безопасно для игрока)"
-                >
-                  ⚡{' '}
-                  {hud.apocalypseBombProgress === 49
-                    ? t.apocalypseReadyBadge
-                    : `${hud.apocalypseBombProgress}/50`}
-                </span>
+                {hud.rocketBombs > 0 && (
+                  <span
+                    className="text-orange-300 font-black"
+                    title="Бомбы-ракетницы (выпускают 4 самонаводящиеся ракеты)"
+                  >
+                    🚀×{hud.rocketBombs}
+                  </span>
+                )}
                 <span className="text-orange-400" title="Радиус взрыва">
                   🔥{hud.blastRange}
                 </span>
                 <span className="hidden md:inline text-emerald-400" title="Скорость роликов">
                   ⚡{hud.speedLevel}
                 </span>
+                {hud.hasBombKick && (
+                  <span
+                    className="text-yellow-300 font-extrabold"
+                    title={t.bombKickUnlockedToast}
+                  >
+                    🥾
+                  </span>
+                )}
+                {hud.catalystReady && (
+                  <span className="text-violet-300 font-extrabold animate-pulse">
+                    🔮+1
+                  </span>
+                )}
                 {hud.hasShield && (
                   <span className="text-cyan-300 font-extrabold">🛡 {t.shieldActive}</span>
                 )}
                 {hud.hasRam && (
                   <span className="text-orange-400 font-extrabold">💥 {t.ramActive}</span>
+                )}
+                {hud.overdriveLeft > 0 && (
+                  <span className="text-amber-300 font-black animate-pulse">
+                    🔥 {t.overdriveLabel} {hud.overdriveLeft}s
+                  </span>
                 )}
                 {hud.phaseWallLeft > 0 && (
                   <span className="text-fuchsia-300 font-extrabold animate-pulse">
@@ -533,6 +516,14 @@ export default function App() {
                 {hud.precisionStreak >= 2 && (
                   <span className="px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-400/60 text-amber-300 font-black">
                     🔥 {t.streakLabel} ×{hud.precisionStreak}
+                  </span>
+                )}
+                {hud.activeModifiers.length > 0 && (
+                  <span
+                    className="hidden lg:inline px-1.5 py-0.5 rounded bg-rose-950/70 border border-rose-500/40 text-rose-200 text-[10px] font-bold"
+                    title={hud.activeModifiers.map((m) => `${t.stageModifiers[m].title}: ${t.stageModifiers[m].desc}`).join(' · ')}
+                  >
+                    ⚠ {hud.activeModifiers.map((m) => t.stageModifiers[m].title).join(' · ')}
                   </span>
                 )}
               </div>
@@ -740,25 +731,28 @@ export default function App() {
             </div>
           )}
 
-          {/* КОМПАКТНАЯ ВСПЛЫВАЮЩАЯ НАДПИСЬ НА ЭКРАНЕ: DANGER! Царь-Бомба! / Штормовой Апокалипсис */}
-          {hud.activeBanner && (
+          {/* БЛИЦ-КОНТРАКТ ПЕРВЫХ 10 СЕКУНД (мгновенная микро-цель старта сектора) */}
+          {hud.blitzContract && hud.blitzContract.active && (
             <div className="flex justify-center pt-0.5">
-              <div
-                className={
-                  hud.activeBanner.kind === 'APOCALYPSE'
-                    ? 'inline-flex items-center gap-2 px-3.5 py-1 rounded-lg bg-gradient-to-r from-indigo-950/95 via-purple-950/95 to-sky-950/95 border border-fuchsia-400/80 shadow-[0_0_20px_rgba(192,132,252,0.55)] text-xs sm:text-sm font-black tracking-wide text-sky-100 animate-pulse'
-                    : 'inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-red-950/92 border border-amber-400/85 shadow-[0_0_16px_rgba(239,68,68,0.55)] text-xs sm:text-sm font-black tracking-wide text-amber-300 animate-pulse'
-                }
-              >
-                <span aria-hidden="true">
-                  {hud.activeBanner.kind === 'APOCALYPSE' ? '⚡' : '☢'}
+              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-lg bg-slate-950/92 border border-amber-400/75 shadow-[0_0_16px_rgba(251,191,36,0.3)] text-[11px] sm:text-xs font-extrabold text-amber-200 tabular-nums">
+                <span>⚡ {t.blitzContractTitle}:</span>
+                <span className="text-white">
+                  {hud.blitzContract.kind === 'DOUBLE_HIT'
+                    ? t.blitzContractDouble
+                    : t.blitzContractBarrel}
                 </span>
-                <span>{hud.activeBanner.text}</span>
-                {hud.activeBanner.kind === 'APOCALYPSE' && (
-                  <span aria-hidden="true" className="text-fuchsia-300">
-                    ⚡
-                  </span>
-                )}
+                <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 font-black">
+                  {Math.max(1, Math.ceil(hud.blitzContract.timer))}s
+                </span>
+              </div>
+            </div>
+          )}
+
+          {/* Компактное уведомление при активации красной шок-плиты на арене */}
+          {hud.trapNotice && (
+            <div className="flex justify-center pt-0.5">
+              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-lg bg-rose-950/95 border border-rose-400/80 shadow-[0_0_16px_rgba(251,113,133,0.35)] text-[11px] sm:text-xs font-extrabold text-rose-100">
+                <span>{hud.trapNotice}</span>
               </div>
             </div>
           )}
@@ -796,7 +790,7 @@ export default function App() {
           </div>
 
           {/* Кнопки «РЫВОК» и «БОМБА» в правой нижней части */}
-          <div className="pointer-events-auto flex items-end gap-3">
+          <div className="pointer-events-auto flex items-end gap-3 sm:gap-4">
             <button
               type="button"
               onPointerDown={(e) => {
@@ -958,18 +952,18 @@ export default function App() {
               </div>
             </div>
 
-            {/* Ступени Эволюции Оружия */}
+            {/* Ступени Эволюции Оружия (20 уровней) */}
             <div className="mt-3.5 grid grid-cols-3 gap-2 text-left bg-slate-950/90 border border-slate-800/90 rounded-xl p-2.5">
               <div>
                 <div className="text-xs font-black text-amber-400">🌈 LV. 1–18</div>
                 <div className="text-[11px] text-slate-300 leading-snug mt-0.5">
-                  {lang === 'ru' ? 'Цвета + спец-перки' : 'Full spectrum + perks'}
+                  {lang === 'ru' ? 'Тесла, Красная, Радуга' : 'Tesla, Red & Rainbow'}
                 </div>
               </div>
               <div>
                 <div className="text-xs font-black text-purple-300">⚫ LV. 19</div>
                 <div className="text-[11px] text-slate-300 leading-snug mt-0.5">
-                  {lang === 'ru' ? 'Чёрная Молния' : 'Black Lightning'}
+                  {lang === 'ru' ? 'Чёрная Сингулярность' : 'Black Singularity'}
                 </div>
               </div>
               <div>
@@ -1047,6 +1041,26 @@ export default function App() {
             {hud.bossTrophyAwarded && (
               <div className="mt-3 px-4 py-2.5 rounded-xl bg-amber-950/60 border border-amber-400/50 text-xs sm:text-sm font-bold text-amber-200">
                 {t.bossTrophyBanner}
+              </div>
+            )}
+
+            {/* Активные синергии сборки */}
+            {hud.activeSynergies.length > 0 && (
+              <div className="mt-3 rounded-xl bg-purple-950/35 border border-purple-400/40 px-4 py-2.5">
+                <div className="text-[11px] font-black tracking-wide text-purple-300">
+                  ✦ {t.synergiesHeading}
+                </div>
+                <div className="mt-1.5 flex flex-wrap gap-2">
+                  {hud.activeSynergies.map((synId) => (
+                    <span
+                      key={synId}
+                      className="text-xs text-purple-100 bg-slate-950/75 border border-purple-500/35 rounded-lg px-2.5 py-1"
+                    >
+                      <strong className="text-purple-300">{t.synergies[synId].title}:</strong>{' '}
+                      {t.synergies[synId].desc}
+                    </span>
+                  ))}
+                </div>
               </div>
             )}
 

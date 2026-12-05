@@ -22,6 +22,7 @@ export const enum TileType {
 }
 
 export type RelicId =
+  | 'BOMB_KICK'
   | 'ENERGY_REACTOR'
   | 'CHAIN_DETONATOR'
   | 'QUANTUM_TURBO'
@@ -43,6 +44,18 @@ export type SupplyPerkId =
   | 'ORBITAL_OPENER'
   | 'CRYO_OPENER';
 
+export type StageModifierId =
+  | 'ARMORED_CRATES'
+  | 'VOLATILE_FUSES'
+  | 'CRYO_FLOOR'
+  | 'MAGNET_SURGE';
+
+export type SynergyId =
+  | 'KICK_CHAIN'
+  | 'DASH_SHATTER'
+  | 'RAM_LAUNCH'
+  | 'CLUTCH_HARVEST';
+
 export type MissionType = 'BARRELS' | 'STREAK' | 'SHRINE' | 'CRATES';
 
 export interface StageMission {
@@ -50,6 +63,33 @@ export interface StageMission {
   progress: number;
   target: number;
   completed: boolean;
+}
+
+export interface BlitzContract {
+  active: boolean;
+  completed: boolean;
+  failed: boolean;
+  kind: 'DOUBLE_HIT' | 'BARREL_OR_FOE';
+  timer: number;
+  maxTime: number;
+}
+
+export interface TeleportPad {
+  id: number;
+  gx: number;
+  gy: number;
+  pairGx: number;
+  pairGy: number;
+  cooldown: number;
+  color: string;
+}
+
+export interface TrapPlate {
+  id: number;
+  gx: number;
+  gy: number;
+  state: 'IDLE' | 'CHARGING' | 'COOLDOWN';
+  timer: number;
 }
 
 export interface ElementalShrine {
@@ -92,7 +132,8 @@ export type PowerUpType =
   | 'STORM_CORE'
   | 'RAM'
   | 'PHASE_WALL'
-  | 'ROCKET_BOMB';
+  | 'ROCKET_BOMB'
+  | 'BOMB_KICK';
 
 export type EnemyArchetype = 'PATROL' | 'SPRINTER' | 'GHOST' | 'DODGER' | 'BOSS' | 'MINION';
 
@@ -111,6 +152,7 @@ export interface PowerUpItem {
   y: number;
   type: PowerUpType;
   bobPhase: number;
+  burnProtectionTimer: number;
 }
 
 export interface EnergyOrb {
@@ -121,12 +163,22 @@ export interface EnergyOrb {
   y: number;
   bobPhase: number;
   color: string;
+  burnProtectionTimer: number;
 }
 
 export interface BombEntity {
   id: number;
   gx: number;
   gy: number;
+  x: number;
+  y: number;
+  slideVx: number;
+  slideVy: number;
+  chainDepth: number;
+  kickedByPlayer?: boolean;
+  kickedByEnemy?: boolean;
+  teleportCooldown?: number;
+  kickCooldown?: number;
   timer: number;
   maxTime: number;
   range: number;
@@ -220,10 +272,16 @@ export interface EnemyEntity {
   dashCooldown: number;
   animPhase: number;
   hitFlash: number;
+  aiState?: 'PATROL' | 'TELEGRAPH' | 'STAGGERED';
+  telegraphTimer?: number;
+  telegraphMax?: number;
+  telegraphCells?: Array<{ gx: number; gy: number }>;
+  telegraphCooldown?: number;
   // Параметры боссов и их 3 уродцев
   isBoss?: boolean;
   bossVariant?: BossVariant;
   bossVariantIndex?: number;
+  bossPhase2Triggered?: boolean;
   hp?: number;
   maxHp?: number;
   hitInvulnTimer?: number;
@@ -318,6 +376,9 @@ export interface HudSnapshot {
   speedLevel: number;
   hasShield: boolean;
   hasRam: boolean;
+  hasBombKick: boolean;
+  catalystReady: boolean;
+  overdriveLeft: number; // сек
   phaseWallLeft: number; // сек
   lightningBoosterLeft: number; // сек
   superchargeReady: boolean;
@@ -326,17 +387,17 @@ export interface HudSnapshot {
   dashCooldownLeft: number; // сек (0 = готов)
   shrineBuffLeft: number; // сек
   mission: StageMission;
+  blitzContract: BlitzContract | null;
+  activeModifiers: StageModifierId[];
+  activeSynergies: SynergyId[];
   collectedRelics: RelicId[];
   draftChoices: DraftChoice[];
   draftRerollsLeft: number;
   bossTrophyAwarded: boolean;
   stageMastery: number;
   nextStageCarryPerks: string[];
-  tsarBombProgress: number; // 0..9 (на 9 следующая 10-я бомба — Царь-Бомба!)
-  apocalypseBombProgress: number; // 0..49 (на 49 следующая 50-я бомба — Штормовой Апокалипсис!)
-  rocketBombs: number; // Боезапас бомб-ракетниц
-  rapidBombStreak: number; // 0..4 до бонуса «5 бомб подряд»
-  activeBanner: { kind: 'TSAR' | 'APOCALYPSE'; text: string } | null;
+  rocketBombs: number;
+  trapNotice: string | null;
   boss: {
     name: string;
     hp: number;
@@ -487,14 +548,14 @@ const TIER_STYLES: Record<WeaponTier, TierVisualConfig> = {
     extraRange: false,
   },
   2: {
-    outer: 'rgba(245, 158, 11, 0.88)',
-    mid: '#F59E0B',
+    outer: 'rgba(250, 204, 21, 0.88)',
+    mid: '#FACC15',
     core: '#FFFBEB',
-    spark: '#FCD34D',
-    accent: '#F59E0B',
-    glowRgb: '245, 158, 11',
-    lightningPrimary: '#FCD34D',
-    lightningSecondary: '#F59E0B',
+    spark: '#FDE047',
+    accent: '#FACC15',
+    glowRgb: '250, 204, 21',
+    lightningPrimary: '#FDE047',
+    lightningSecondary: '#FEF08A',
     hasLightning: false,
     isBlackLightning: false,
     isAstralStorm: false,
@@ -503,14 +564,14 @@ const TIER_STYLES: Record<WeaponTier, TierVisualConfig> = {
     extraRange: false,
   },
   3: {
-    outer: 'rgba(234, 179, 8, 0.88)',
-    mid: '#FACC15',
-    core: '#FEFCE8',
-    spark: '#FDE047',
-    accent: '#FACC15',
-    glowRgb: '250, 204, 21',
-    lightningPrimary: '#FDE047',
-    lightningSecondary: '#FEF9C3',
+    outer: 'rgba(245, 158, 11, 0.88)',
+    mid: '#F59E0B',
+    core: '#FEF3C7',
+    spark: '#FBBF24',
+    accent: '#F59E0B',
+    glowRgb: '245, 158, 11',
+    lightningPrimary: '#FBBF24',
+    lightningSecondary: '#FDE68A',
     hasLightning: false,
     isBlackLightning: false,
     isAstralStorm: false,
@@ -567,14 +628,14 @@ const TIER_STYLES: Record<WeaponTier, TierVisualConfig> = {
     extraRange: false,
   },
   7: {
-    outer: 'rgba(6, 182, 212, 0.88)',
+    outer: 'rgba(6, 182, 212, 0.90)',
     mid: '#22D3EE',
     core: '#ECFEFF',
     spark: '#67E8F9',
     accent: '#22D3EE',
     glowRgb: '34, 211, 238',
-    lightningPrimary: '#67E8F9',
-    lightningSecondary: '#E0F2FE',
+    lightningPrimary: '#22D3EE',
+    lightningSecondary: '#A5F3FC',
     hasLightning: false,
     isBlackLightning: false,
     isAstralStorm: false,
@@ -583,22 +644,6 @@ const TIER_STYLES: Record<WeaponTier, TierVisualConfig> = {
     extraRange: false,
   },
   8: {
-    outer: 'rgba(37, 99, 235, 0.88)',
-    mid: '#60A5FA',
-    core: '#EFF6FF',
-    spark: '#93C5FD',
-    accent: '#60A5FA',
-    glowRgb: '96, 165, 250',
-    lightningPrimary: '#60A5FA',
-    lightningSecondary: '#BFDBFE',
-    hasLightning: false,
-    isBlackLightning: false,
-    isAstralStorm: false,
-    isRainbow: false,
-    piercesCrates: false,
-    extraRange: false,
-  },
-  9: {
     outer: 'rgba(14, 165, 233, 0.90)',
     mid: '#38BDF8',
     core: '#F0F9FF',
@@ -607,6 +652,22 @@ const TIER_STYLES: Record<WeaponTier, TierVisualConfig> = {
     glowRgb: '56, 189, 248',
     lightningPrimary: '#38BDF8',
     lightningSecondary: '#BAE6FD',
+    hasLightning: false,
+    isBlackLightning: false,
+    isAstralStorm: false,
+    isRainbow: false,
+    piercesCrates: false,
+    extraRange: false,
+  },
+  9: {
+    outer: 'rgba(59, 130, 246, 0.90)',
+    mid: '#60A5FA',
+    core: '#EFF6FF',
+    spark: '#93C5FD',
+    accent: '#60A5FA',
+    glowRgb: '96, 165, 250',
+    lightningPrimary: '#60A5FA',
+    lightningSecondary: '#BFDBFE',
     hasLightning: true,
     isBlackLightning: false,
     isAstralStorm: false,
@@ -663,7 +724,7 @@ const TIER_STYLES: Record<WeaponTier, TierVisualConfig> = {
     extraRange: false,
   },
   13: {
-    outer: 'rgba(236, 72, 153, 0.90)',
+    outer: 'rgba(236, 72, 153, 0.92)',
     mid: '#F472B6',
     core: '#FDF2F8',
     spark: '#F9A8D4',
@@ -680,12 +741,12 @@ const TIER_STYLES: Record<WeaponTier, TierVisualConfig> = {
   },
   14: {
     outer: 'rgba(239, 68, 68, 0.92)',
-    mid: '#FF1744',
-    core: '#FFF1F2',
-    spark: '#FF5252',
-    accent: '#FF1744',
-    glowRgb: '255, 23, 68',
-    lightningPrimary: '#FF1744',
+    mid: '#EF4444',
+    core: '#FEF2F2',
+    spark: '#FCA5A5',
+    accent: '#F87171',
+    glowRgb: '239, 68, 68',
+    lightningPrimary: '#FF2A4D',
     lightningSecondary: '#FCA5A5',
     hasLightning: true,
     isBlackLightning: false,
@@ -695,14 +756,14 @@ const TIER_STYLES: Record<WeaponTier, TierVisualConfig> = {
     extraRange: false,
   },
   15: {
-    outer: 'rgba(225, 29, 72, 0.92)',
+    outer: 'rgba(244, 63, 94, 0.92)',
     mid: '#FB7185',
-    core: '#FEF9C3',
-    spark: '#FDE047',
+    core: '#FFF1F2',
+    spark: '#FDA4AF',
     accent: '#FB7185',
     glowRgb: '251, 113, 133',
-    lightningPrimary: '#F43F5E',
-    lightningSecondary: '#FDE047',
+    lightningPrimary: '#FB7185',
+    lightningSecondary: '#FECDD3',
     hasLightning: true,
     isBlackLightning: false,
     isAstralStorm: false,
@@ -711,41 +772,41 @@ const TIER_STYLES: Record<WeaponTier, TierVisualConfig> = {
     extraRange: false,
   },
   16: {
-    outer: 'rgba(148, 163, 184, 0.92)',
-    mid: '#E2E8F0',
+    outer: 'rgba(226, 232, 240, 0.92)',
+    mid: '#F8FAFC',
     core: '#FFFFFF',
-    spark: '#38BDF8',
+    spark: '#93C5FD',
     accent: '#E2E8F0',
     glowRgb: '226, 232, 240',
-    lightningPrimary: '#E2E8F0',
-    lightningSecondary: '#38BDF8',
+    lightningPrimary: '#F8FAFC',
+    lightningSecondary: '#60A5FA',
     hasLightning: true,
     isBlackLightning: false,
     isAstralStorm: false,
     isRainbow: false,
     piercesCrates: true,
-    extraRange: true,
+    extraRange: false,
   },
   17: {
-    outer: 'rgba(232, 121, 249, 0.90)',
+    outer: 'rgba(250, 204, 21, 0.90)',
     mid: '#38BDF8',
     core: '#FFFFFF',
-    spark: '#FDE047',
-    accent: '#F472B6',
-    glowRgb: '244, 114, 182',
-    lightningPrimary: '#38BDF8',
-    lightningSecondary: '#F472B6',
+    spark: '#F472B6',
+    accent: '#FDE047',
+    glowRgb: '253, 224, 71',
+    lightningPrimary: '#FDE047',
+    lightningSecondary: '#38BDF8',
     hasLightning: true,
     isBlackLightning: false,
     isAstralStorm: false,
     isRainbow: true,
     piercesCrates: true,
-    extraRange: true,
+    extraRange: false,
   },
   18: {
     outer: 'rgba(245, 158, 11, 0.92)',
     mid: '#FBBF24',
-    core: '#FFFBEB',
+    core: '#FFFFFF',
     spark: '#FEF08A',
     accent: '#FBBF24',
     glowRgb: '251, 191, 36',
@@ -758,16 +819,15 @@ const TIER_STYLES: Record<WeaponTier, TierVisualConfig> = {
     piercesCrates: true,
     extraRange: true,
   },
-  // Уровень 19 (ПРЕДПОСЛЕДНИЙ): ЧЁРНАЯ МОЛНИЯ
   19: {
-    outer: 'rgba(10, 4, 24, 0.96)',
-    mid: '#05020C',
-    core: '#020105',
+    outer: 'rgba(22, 8, 42, 0.94)',
+    mid: '#090314',
+    core: '#020106',
     spark: '#C084FC',
     accent: '#A855F7',
-    glowRgb: '147, 51, 234',
-    lightningPrimary: '#A855F7',
-    lightningSecondary: '#F3E8FF',
+    glowRgb: '168, 85, 247',
+    lightningPrimary: '#05030A',
+    lightningSecondary: '#C084FC',
     hasLightning: true,
     isBlackLightning: true,
     isAstralStorm: false,
@@ -775,7 +835,6 @@ const TIER_STYLES: Record<WeaponTier, TierVisualConfig> = {
     piercesCrates: true,
     extraRange: true,
   },
-  // Уровень 20 (ФИНАЛЬНЫЙ): АСТРАЛЬНЫЙ ШТОРМ — искрящиеся светло-синие и фиолетовые переплетающиеся молнии!
   20: {
     outer: 'rgba(125, 211, 252, 0.92)',
     mid: '#C084FC',
@@ -806,8 +865,10 @@ const DIFFICULTY_TUNING: Record<
     energyGainMult: number;
     lootDropMult: number;
     scoreMult: number;
-    startingRockets: number;
-    startingMaxBombs: number;
+    lootBurnGrace: number;
+    modifierCount: number;
+    bossTelegraphDur: number;
+    aiCoordinationLevel: number;
   }
 > = {
   EASY: {
@@ -816,12 +877,14 @@ const DIFFICULTY_TUNING: Record<
     minBossEscort: 3,
     enemySpeedMult: 0.85,
     bossHpOffset: -1,
-    energyDrainMult: 0.6,
-    energyGainMult: 1.3,
+    energyDrainMult: 0.55,
+    energyGainMult: 1.25,
     lootDropMult: 1.15,
     scoreMult: 0.85,
-    startingRockets: 3,
-    startingMaxBombs: 2,
+    lootBurnGrace: 2.2,
+    modifierCount: 0,
+    bossTelegraphDur: 1.6,
+    aiCoordinationLevel: 0,
   },
   NORMAL: {
     enemyCountMult: 1.0,
@@ -833,21 +896,25 @@ const DIFFICULTY_TUNING: Record<
     energyGainMult: 1.0,
     lootDropMult: 1.0,
     scoreMult: 1.0,
-    startingRockets: 2,
-    startingMaxBombs: 2,
+    lootBurnGrace: 1.4,
+    modifierCount: 1,
+    bossTelegraphDur: 1.2,
+    aiCoordinationLevel: 1,
   },
   HARD: {
-    enemyCountMult: 1.32,
-    minNormalEnemies: 8,
-    minBossEscort: 7,
-    enemySpeedMult: 1.18,
+    enemyCountMult: 1.28,
+    minNormalEnemies: 7,
+    minBossEscort: 6,
+    enemySpeedMult: 1.16,
     bossHpOffset: 2,
-    energyDrainMult: 1.32,
-    energyGainMult: 0.72,
-    lootDropMult: 0.72,
+    energyDrainMult: 1.25,
+    energyGainMult: 0.8,
+    lootDropMult: 0.78,
     scoreMult: 1.5,
-    startingRockets: 2,
-    startingMaxBombs: 2,
+    lootBurnGrace: 1.0,
+    modifierCount: 2,
+    bossTelegraphDur: 1.0,
+    aiCoordinationLevel: 2,
   },
 };
 
@@ -885,6 +952,11 @@ export class BombergirlEngine {
   public portalOpen: boolean = false;
   public portalRevealed: boolean = false;
   private shrine: ElementalShrine | null = null;
+  private teleportPads: TeleportPad[] = [];
+  private trapPlates: TrapPlate[] = [];
+  private armoredCrates: Set<string> = new Set();
+  private activeModifiers: StageModifierId[] = [];
+  private blitzContract: BlitzContract | null = null;
 
   // Роглайт-артефакты, плюшки между этапами и контракт (миссия) этапа
   private collectedRelics: RelicId[] = [];
@@ -894,16 +966,6 @@ export class BombergirlEngine {
   private stageMastery: number = 0;
   private peakTierReached: number = 1;
   private nextStageCarryPerks: string[] = [];
-  private activeBanner: { kind: 'TSAR' | 'APOCALYPSE'; text: string; timer: number } | null = null;
-  private apocalypseQueue: Array<{
-    gx: number;
-    gy: number;
-    fromGx: number;
-    fromGy: number;
-    delay: number;
-    tier: WeaponTier;
-  }> = [];
-  private zeusBabbleCooldown: number = 0;
   private mission: StageMission = {
     type: 'BARRELS',
     progress: 0,
@@ -911,13 +973,17 @@ export class BombergirlEngine {
     completed: false,
   };
 
-  // Подсказка первых 5 секунд (Зацеп)
+  // Подсказка первых 5 секунд (Зацеп) и Breach Drop вход
   private tutorialActive: boolean = true;
   private firstExplosionDone: boolean = false;
   private tutorialTargetCrate: { gx: number; gy: number } | null = null;
   private elapsedStageTime: number = 0;
+  private breachTimer: number = 0;
+  private playerTeleCooldown: number = 0;
+  private trapNoticeText: string | null = null;
+  private trapNoticeTimer: number = 0;
 
-  // Главная героиня — Бомбергёрл
+  // Главная героиня — Бомбергёрл (строгий тактический старт: 1 бомба, радиус 1, без щита)
   public player = {
     x: 1.5,
     y: 1.5,
@@ -926,38 +992,39 @@ export class BombergirlEngine {
     facingX: 0,
     facingY: 1,
     walkCycle: 0,
-    maxBombs: 2,
+    maxBombs: 1,
     blastRange: 1,
     speedLevel: 1,
     baseSpeed: 4.15, // клеток в секунду
-    hasShield: true,
-    hasRam: false, // Таран разрушаемых блоков за 3 удара
+    hasShield: false,
+    hasRam: false, // Таран разрушаемых блоков
+    hasBombKick: true, // Пинок бомбы доступен сразу с 1-го уровня и 1-й секунды (только при толчке)
     ramCooldown: 0,
-    phaseWallTimer: 0, // 10 сек хождения сквозь стены (1 бонус за весь этап)
-    speedBoostTimer: 0, // Ускорение после взрыва (Ур. 4+ Лаймовый Разгон)
-    superchargeReady: false, // Суперзаряд следующей бомбы при каждом повышении уровня!
+    phaseWallTimer: 0,
+    speedBoostTimer: 0,
+    overdriveTimer: 0, // Режим Овердрайва за серию / Блиц / Ур. 20
+    catalystRangeBonus: 0, // Ур. 6: +1 радиус следующей бомбе после бочки/кристалла
+    superchargeReady: false,
     bombsPlacedCount: 0,
     bombsDetonatedCount: 0,
-    rocketBombs: 2, // Боезапас бомб-ракетниц (стартовые +2 и выпадение из ящиков/врагов)
-    rapidBombCount: 0, // Серия установок бомб подряд для восстановления энергии на 5-й!
-    rapidBombTimer: 0, // Окно 4.5 сек между бомбами в серии
-    precisionStreak: 0, // Серия результативных взрывов без промахов
-    dashCooldown: 0, // Перезарядка Квантового Рывка (Shift / E)
-    freeBombsTimer: 0, // Благословение Алтаря: 12с бесплатных бомб и рывка
-    superconductorTimer: 0, // Благословение Алтаря: 12с x2 энергии
+    rocketBombs: 0,
+    precisionStreak: 0,
+    dashCooldown: 0,
+    freeBombsTimer: 0,
+    superconductorTimer: 0,
     orbStreak: 0,
     invincibleTimer: 0,
-    lightningBoosterTimer: 0, // 30 сек Rewarded бустер
+    lightningBoosterTimer: 0,
     alive: true,
   };
 
-  // Шкала ПЕРЕГРУЗКА / ЭВОЛЮЦИЯ: 20 уникальных уровней (по 100 энергии на уровень, 0..2000)
+  // Шкала ЭВОЛЮЦИЯ: 20 уровней (0..2000 энергии, по 100 на уровень)
   public overload = {
-    energy: 0, // 0..2000 (может падать вниз вместе с уровнем!)
-    gauge: 0, // 0..100% общий прогресс
-    nextTierProgress: 0, // 0..100% прогресс до СЛЕДУЮЩЕГО уровня
+    energy: 0,
+    gauge: 0,
+    nextTierProgress: 0,
     comboTimer: 0,
-    maxComboTime: 5.5, // Быстрый переход к спаду энергии при простое
+    maxComboTime: 6.0,
     tier: 1 as WeaponTier,
     isEnraged: false,
   };
@@ -977,8 +1044,10 @@ export class BombergirlEngine {
   private floatingTexts: FloatingText[] = [];
   private shockwaves: ShockwaveRing[] = [];
 
-  // Эффекты камеры
+  // Эффекты камеры и Hitstop
   private shakeIntensity: number = 0;
+  private recoilX: number = 0;
+  private recoilY: number = 0;
   private hitstopTimer: number = 0;
   private globalTime: number = 0;
   private nextEntityId: number = 1;
@@ -987,6 +1056,9 @@ export class BombergirlEngine {
   private keysHeld: Set<string> = new Set();
   private joystickVec: { x: number; y: number } = { x: 0, y: 0 };
   private hudThrottleTimer: number = 0;
+  private bombPushTargetId: number | null = null;
+  private bombPushTimer: number = 0;
+  private pushedBombThisFrame: boolean = false;
 
   constructor(canvas: HTMLCanvasElement, callbacks: EngineCallbacks, lang: LangCode) {
     this.canvas = canvas;
@@ -1020,6 +1092,14 @@ export class BombergirlEngine {
 
   public hasRelic(id: RelicId): boolean {
     return this.collectedRelics.includes(id);
+  }
+
+  public hasBombKickAbility(): boolean {
+    return this.player.hasBombKick;
+  }
+
+  private isBossStage(stageNum: number): boolean {
+    return stageNum === 1 || stageNum % 2 === 0;
   }
 
   public getRelicCount(id: RelicId): number {
@@ -1079,7 +1159,6 @@ export class BombergirlEngine {
     this.cols = isPortrait ? 13 : 15;
     this.rows = 11;
 
-    const tuning = this.getDifficultyTuning();
     this.stage = 1;
     this.score = 0;
     this.collectedRelics = [];
@@ -1089,29 +1168,32 @@ export class BombergirlEngine {
     this.stageMastery = 0;
     this.peakTierReached = 1;
     this.nextStageCarryPerks = [];
-    this.activeBanner = null;
-    this.apocalypseQueue = [];
-    this.zeusBabbleCooldown = 0;
-    this.player.maxBombs = tuning.startingMaxBombs;
+
+    // Строгий тактический старт: 1 бомба, радиус 1, без щита и ракет
+    this.player.maxBombs = 1;
     this.player.blastRange = 1;
     this.player.speedLevel = 1;
-    this.player.hasShield = true;
+    this.player.hasShield = false;
     this.player.hasRam = false;
+    this.player.hasBombKick = true;
+    this.bombPushTargetId = null;
+    this.bombPushTimer = 0;
+    this.pushedBombThisFrame = false;
     this.player.ramCooldown = 0;
     this.player.phaseWallTimer = 0;
     this.player.speedBoostTimer = 0;
+    this.player.overdriveTimer = 0;
+    this.player.catalystRangeBonus = 0;
     this.player.superchargeReady = false;
     this.player.bombsPlacedCount = 0;
     this.player.bombsDetonatedCount = 0;
-    this.player.rocketBombs = tuning.startingRockets;
-    this.player.rapidBombCount = 0;
-    this.player.rapidBombTimer = 0;
+    this.player.rocketBombs = 0;
     this.player.precisionStreak = 0;
     this.player.dashCooldown = 0;
     this.player.freeBombsTimer = 0;
     this.player.superconductorTimer = 0;
     this.player.orbStreak = 0;
-    this.player.invincibleTimer = 3.0;
+    this.player.invincibleTimer = 2.6;
     this.player.lightningBoosterTimer = 0;
     this.player.alive = true;
 
@@ -1143,6 +1225,11 @@ export class BombergirlEngine {
     this.hiddenPowerUps.clear();
     this.goldenCratePos = null;
     this.shrine = null;
+    this.teleportPads = [];
+    this.trapPlates = [];
+    this.armoredCrates.clear();
+    this.activeModifiers = [];
+    this.blitzContract = null;
     this.bombs = [];
     this.blasts = [];
     this.lightningArcs = [];
@@ -1156,26 +1243,29 @@ export class BombergirlEngine {
     this.particles = [];
     this.floatingTexts = [];
     this.shockwaves = [];
-    this.apocalypseQueue = [];
-    this.zeusBabbleCooldown = 0;
-    this.activeBanner = null;
     this.portalOpen = false;
     this.portalRevealed = false;
     this.elapsedStageTime = 0;
     this.stageTransitionTimer = 0;
+    this.breachTimer = isPreview ? 0 : 0.45;
+    this.playerTeleCooldown = 0;
+    this.trapNoticeText = null;
+    this.trapNoticeTimer = 0;
     this.player.phaseWallTimer = 0;
     this.player.speedBoostTimer = 0;
+    this.player.overdriveTimer = 0;
+    this.player.catalystRangeBonus = 0;
     this.player.ramCooldown = 0;
+    this.bombPushTargetId = null;
+    this.bombPushTimer = 0;
+    this.pushedBombThisFrame = false;
     this.player.dashCooldown = 0;
     this.player.freeBombsTimer = 0;
     this.player.superconductorTimer = 0;
     this.player.orbStreak = 0;
-    if (!isPreview && stageNum > 1) {
-      this.player.rocketBombs = Math.min(9, this.player.rocketBombs + 1);
-    }
 
-    // Артефакт «Эгида Шторма»: автоматически восстанавливает Энергощит перед каждым этапом с Боссом
-    if (stageNum % 2 === 0 && this.hasRelic('STORM_AEGIS')) {
+    // Артефакт «Эгида Шторма»: восстанавливает Энергощит перед каждым этапом с Боссом
+    if (this.isBossStage(stageNum) && this.hasRelic('STORM_AEGIS')) {
       this.player.hasShield = true;
     }
 
@@ -1187,14 +1277,13 @@ export class BombergirlEngine {
     this.player.facingX = 0;
     this.player.facingY = 1;
     this.player.alive = true;
-    this.player.invincibleTimer = isPreview ? 0 : 2.5;
+    this.player.invincibleTimer = isPreview ? 0 : 2.2;
 
     const crateCoords: Array<{ gx: number; gy: number }> = [];
 
     for (let r = 0; r < this.rows; r++) {
       const row: TileType[] = [];
       for (let c = 0; c < this.cols; c++) {
-        // Внешний периметр и внутренние неразрушимые колонны (чётные X и Y)
         if (r === 0 || r === this.rows - 1 || c === 0 || c === this.cols - 1 || (r % 2 === 0 && c % 2 === 0)) {
           row.push(TileType.WALL_SOLID);
         } else {
@@ -1204,7 +1293,7 @@ export class BombergirlEngine {
       this.grid.push(row);
     }
 
-    // Гарантированный первый разрушаемый ящик рядом со стартом (3, 1) и (1, 3) для 5-секундного зацепа
+    // Стартовый тактический треугольник: ящик (3,1), (1,3) и бочка рядом на (4,1) или (3,2)
     const guaranteedCrates = [
       { gx: 3, gy: 1 },
       { gx: 1, gy: 3 },
@@ -1215,14 +1304,14 @@ export class BombergirlEngine {
     }
     this.tutorialTargetCrate = { gx: 3, gy: 1 };
 
-    // Заполняем арену разрушаемыми энерго-ящиками (оставляя свободным стартовый L-угол (1,1), (2,1), (1,2))
-    const crateDensity = Math.min(0.66, 0.50 + stageNum * 0.018);
+    // Заполняем арену разрушаемыми энерго-ящиками (стартовый L-угол (1,1), (2,1), (1,2) всегда открыт)
+    const crateDensity = Math.min(0.64, 0.48 + stageNum * 0.016);
     for (let r = 1; r < this.rows - 1; r++) {
       for (let c = 1; c < this.cols - 1; c++) {
         if (this.grid[r][c] !== TileType.EMPTY) continue;
-        // Стартовая безопасная зона игрока
         if ((c === 1 && r === 1) || (c === 2 && r === 1) || (c === 1 && r === 2)) continue;
         if ((c === 3 && r === 1) || (c === 1 && r === 3)) continue;
+        if (c === 4 && r === 1) continue; // Слот под стартовую тактическую бочку!
 
         if (Math.random() < crateDensity) {
           this.grid[r][c] = TileType.CRATE_SOFT;
@@ -1239,31 +1328,46 @@ export class BombergirlEngine {
       gy: this.rows - 2,
     };
 
-    // Прячем редкие, по-настоящему ценные тайники под ящиками (вместо завала всего поля предметами):
-    if (stageNum === 1) {
-      this.hiddenPowerUps.set('3,1', 'BOMB');
-    }
-
     const availableCrates = crateCoords.filter(
       (pt) =>
         !(pt.gx === 3 && pt.gy === 1) &&
         !(pt.gx === 1 && pt.gy === 3) &&
         !(pt.gx === this.portalPos.gx && pt.gy === this.portalPos.gy)
     );
-    // Перемешиваем
     for (let i = availableCrates.length - 1; i > 0; i--) {
       const j = Math.floor(Math.random() * (i + 1));
       [availableCrates[i], availableCrates[j]] = [availableCrates[j], availableCrates[i]];
     }
 
+    // Модификаторы этапа по уровню сложности (0 на Новичке, 1 на Бывалом, 2 на Кошмаре)
     const diffTuning = this.getDifficultyTuning();
+    const allModifiers: StageModifierId[] = [
+      'ARMORED_CRATES',
+      'VOLATILE_FUSES',
+      'CRYO_FLOOR',
+      'MAGNET_SURGE',
+    ];
+    for (let i = allModifiers.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [allModifiers[i], allModifiers[j]] = [allModifiers[j], allModifiers[i]];
+    }
+    if (!isPreview && diffTuning.modifierCount > 0) {
+      this.activeModifiers = allModifiers.slice(0, diffTuning.modifierCount);
+    }
+
+    if (this.activeModifiers.includes('ARMORED_CRATES')) {
+      const armorLimit = Math.max(3, Math.floor(availableCrates.length * 0.35));
+      for (let i = 0; i < armorLimit && i < availableCrates.length; i++) {
+        const ac = availableCrates[i];
+        this.armoredCrates.add(`${ac.gx},${ac.gy}`);
+      }
+    }
+
+    // Осмысленный, по-настоящему редкий лут (всего 3 спрятанных тайника на весь этап!)
     const powerUpDistribution: PowerUpType[] = [
-      'PHASE_WALL', // СТРОГО ОДИН на весь уровень!
-      'ROCKET_BOMB',
-      'BOMB',
-      this.player.blastRange < 4 ? 'RANGE' : 'STORM_CORE',
-      'SPEED',
-      ...(diffTuning.lootDropMult >= 1.0 ? (['SHIELD', 'RAM'] as PowerUpType[]) : (['RAM'] as PowerUpType[])),
+      this.player.maxBombs < 3 ? 'BOMB' : 'ROCKET_BOMB',
+      this.player.blastRange < 3 ? 'RANGE' : 'SPEED',
+      stageNum % 3 === 0 ? 'PHASE_WALL' : this.player.hasRam ? 'SHIELD' : 'RAM',
     ];
     const countToPlace = Math.min(availableCrates.length, powerUpDistribution.length);
     for (let i = 0; i < countToPlace; i++) {
@@ -1271,36 +1375,48 @@ export class BombergirlEngine {
       this.hiddenPowerUps.set(`${cell.gx},${cell.gy}`, powerUpDistribution[i]);
     }
 
-    // 1 Золотой Энерго-Сундук на этап — редкая ценная цель!
-    const goldenCandidates = availableCrates.slice(1);
-    if (goldenCandidates.length > 0) {
-      this.goldenCratePos = goldenCandidates[goldenCandidates.length - 1];
+    // 1 Золотой Энерго-Сундук на этап
+    if (availableCrates.length > countToPlace) {
+      this.goldenCratePos = availableCrates[availableCrates.length - 1];
     }
 
-    // Размещаем 2 ВЗРЫВНЫЕ РЕАКТОР-БОЧКИ биома на арене (вне стартового угла, портала и золотого сундука)
+    // Стартовая бочка (4,1) + 1-2 реактор-бочки в глубине арены
+    let barrelCount = 0;
+    if (this.cols > 5 && this.grid[1][4] === TileType.EMPTY) {
+      this.grid[1][4] = TileType.BARREL_EXPLOSIVE;
+      barrelCount += 1;
+    }
     const barrelCandidates = availableCrates.filter(
       (pt) =>
-        pt.gx + pt.gy >= 5 &&
+        pt.gx + pt.gy >= 6 &&
         (!this.goldenCratePos || pt.gx !== this.goldenCratePos.gx || pt.gy !== this.goldenCratePos.gy) &&
-        !this.hiddenPowerUps.has(`${pt.gx},${pt.gy}`)
+        !this.hiddenPowerUps.has(`${pt.gx},${pt.gy}`) &&
+        !this.armoredCrates.has(`${pt.gx},${pt.gy}`)
     );
-    const barrelCount = Math.min(2, barrelCandidates.length);
-    for (let i = 0; i < barrelCount; i++) {
+    const extraBarrels = Math.min(1 + (stageNum >= 3 ? 1 : 0), barrelCandidates.length);
+    for (let i = 0; i < extraBarrels; i++) {
       const bCell = barrelCandidates[i];
       this.grid[bCell.gy][bCell.gx] = TileType.BARREL_EXPLOSIVE;
+      barrelCount += 1;
     }
 
-    // Размещаем 1 АЛТАРЬ СТИХИЙ на свободной клетке в центральной зоне арены
-    const shrineCandidates: Array<{ gx: number; gy: number }> = [];
+    // Собираем пустые центральные клетки для Алтаря, Телепортов и Шок-плит
+    const midEmptyCells: Array<{ gx: number; gy: number }> = [];
     for (let r = 1; r < this.rows - 1; r++) {
       for (let c = 1; c < this.cols - 1; c++) {
-        if (this.grid[r][c] === TileType.EMPTY && c + r >= 6 && c + r <= this.cols + this.rows - 5) {
-          shrineCandidates.push({ gx: c, gy: r });
+        if (this.grid[r][c] === TileType.EMPTY && c + r >= 5 && c + r <= this.cols + this.rows - 5) {
+          midEmptyCells.push({ gx: c, gy: r });
         }
       }
     }
-    if (shrineCandidates.length > 0) {
-      const sCell = shrineCandidates[Math.floor(Math.random() * shrineCandidates.length)];
+    for (let i = midEmptyCells.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [midEmptyCells[i], midEmptyCells[j]] = [midEmptyCells[j], midEmptyCells[i]];
+    }
+
+    // 1 Алтарь Стихий
+    if (midEmptyCells.length > 0) {
+      const sCell = midEmptyCells.pop()!;
       const blessings: Array<'FREE_BOMBS' | 'SUPERCONDUCTOR' | 'AEGIS_HASTE'> = [
         'FREE_BOMBS',
         'SUPERCONDUCTOR',
@@ -1315,7 +1431,68 @@ export class BombergirlEngine {
       };
     }
 
-    // Генерируем интересную миссию (контракт) на текущий этап
+    // Парные Квантовые Телепорты (для переброски игрока и пнутых бомб!)
+    if (midEmptyCells.length >= 2) {
+      const padA = midEmptyCells.pop()!;
+      // Берём максимально далёкую вторую клетку
+      let farIdx = 0;
+      let bestDist = -1;
+      for (let i = 0; i < midEmptyCells.length; i++) {
+        const d = Math.hypot(midEmptyCells[i].gx - padA.gx, midEmptyCells[i].gy - padA.gy);
+        if (d > bestDist) {
+          bestDist = d;
+          farIdx = i;
+        }
+      }
+      const padB = midEmptyCells.splice(farIdx, 1)[0];
+      this.teleportPads.push(
+        {
+          id: this.nextEntityId++,
+          gx: padA.gx,
+          gy: padA.gy,
+          pairGx: padB.gx,
+          pairGy: padB.gy,
+          cooldown: 0,
+          color: '#38BDF8',
+        },
+        {
+          id: this.nextEntityId++,
+          gx: padB.gx,
+          gy: padB.gy,
+          pairGx: padA.gx,
+          pairGy: padA.gy,
+          cooldown: 0,
+          color: '#C084FC',
+        }
+      );
+    }
+
+    // 2 Шок-ловушки на арене
+    const trapCount = Math.min(2, midEmptyCells.length);
+    for (let i = 0; i < trapCount; i++) {
+      const tc = midEmptyCells.pop()!;
+      this.trapPlates.push({
+        id: this.nextEntityId++,
+        gx: tc.gx,
+        gy: tc.gy,
+        state: 'IDLE',
+        timer: 0,
+      });
+    }
+
+    // Блиц-цель первых 10 секунд этапа (мгновенный хук + овердрайв за выполнение!)
+    if (!isPreview) {
+      this.blitzContract = {
+        active: true,
+        completed: false,
+        failed: false,
+        kind: stageNum % 2 === 1 ? 'BARREL_OR_FOE' : 'DOUBLE_HIT',
+        timer: 10.0,
+        maxTime: 10.0,
+      };
+    }
+
+    // Миссия этапа
     const missionCycle: MissionType[] = ['BARRELS', 'STREAK', 'SHRINE', 'CRATES'];
     let chosenMission = missionCycle[(stageNum - 1) % missionCycle.length];
     if (chosenMission === 'BARRELS' && barrelCount < 2) {
@@ -1337,12 +1514,11 @@ export class BombergirlEngine {
       completed: false,
     };
 
-    // Спавним врагов с плавной кривой сложности (Призраки появляются строго после 10 уровня!)
     this.spawnEnemiesForStage(stageNum);
   }
 
   private spawnEnemiesForStage(stageNum: number): void {
-    const minDistFromStart = stageNum <= 2 ? 6 : 5;
+    const minDistFromStart = stageNum === 1 ? 4 : stageNum <= 2 ? 6 : 5;
     const emptyCells: Array<{ gx: number; gy: number }> = [];
     for (let r = 1; r < this.rows - 1; r++) {
       for (let c = 1; c < this.cols - 1; c++) {
@@ -1352,7 +1528,6 @@ export class BombergirlEngine {
       }
     }
 
-    // Если пустых клеток мало, освобождаем достаточно точек в дальней части карты для плотной волны врагов
     if (emptyCells.length < 14) {
       for (let r = this.rows - 2; r >= 2; r--) {
         for (let c = this.cols - 2; c >= 2; c--) {
@@ -1370,31 +1545,36 @@ export class BombergirlEngine {
       }
     }
 
-    // Перемешиваем точки спавна
     for (let i = emptyCells.length - 1; i > 0; i--) {
       const j = Math.floor(Math.random() * (i + 1));
       [emptyCells[i], emptyCells[j]] = [emptyCells[j], emptyCells[i]];
     }
 
+    // На 1-м этапе гарантируем одного раннего патрульного в 3–5 клетках от старта для 5-сек хука
+    if (stageNum === 1 && emptyCells.length > 0) {
+      const nearIdx = emptyCells.findIndex((pt) => pt.gx + pt.gy >= 5 && pt.gx + pt.gy <= 7);
+      if (nearIdx > 0) {
+        const [nearCell] = emptyCells.splice(nearIdx, 1);
+        emptyCells.unshift(nearCell);
+      }
+    }
+
     const tuning = this.getDifficultyTuning();
-    // Усиленная плотность врагов с учётом выбранного уровня сложности (Лёгкий / Средний / Сложный)
-    // На чётных этапах (каждые 2 уровня: 2, 4, 6, 8, 10...) появляется чудовищный БОСС + свита!
-    const isBossStage = stageNum % 2 === 0;
+    const isBossStage = this.isBossStage(stageNum);
     const baseDesired = isBossStage
-      ? Math.max(5, Math.min(10, 4 + Math.floor(stageNum * 0.55)))
-      : stageNum === 1
-      ? 6
+      ? stageNum === 1
+        ? 4
+        : Math.max(5, Math.min(10, 4 + Math.floor(stageNum * 0.55)))
       : stageNum <= 3
       ? 8
       : Math.min(14, 7 + Math.floor((stageNum - 1) * 0.8));
 
     const desiredCount = isBossStage
-      ? Math.max(tuning.minBossEscort, Math.round(baseDesired * tuning.enemyCountMult))
+      ? Math.max(stageNum === 1 ? 3 : tuning.minBossEscort, Math.round(baseDesired * tuning.enemyCountMult))
       : Math.max(tuning.minNormalEnemies, Math.round(baseDesired * tuning.enemyCountMult));
 
     const stageSpeedMult = (1 + Math.min(stageNum - 1, 16) * 0.035) * tuning.enemySpeedMult;
 
-    // Если это этап с БОССОМ — выбираем самую дальнюю клетку от игрока и спавним чудовищного босса
     let bossCell: { gx: number; gy: number } | null = null;
     if (isBossStage && emptyCells.length > 0) {
       let bestIdx = 0;
@@ -1408,7 +1588,6 @@ export class BombergirlEngine {
       }
       bossCell = emptyCells.splice(bestIdx, 1)[0];
 
-      // Освобождаем хотя бы 1 соседний ящик, чтобы босс сразу мог двигаться по арене
       const adj = [
         { dx: -1, dy: 0 },
         { dx: 0, dy: -1 },
@@ -1442,7 +1621,7 @@ export class BombergirlEngine {
         }
       }
 
-      const bossOrder = Math.floor(stageNum / 2) - 1;
+      const bossOrder = stageNum === 1 ? 0 : Math.floor(stageNum / 2);
       const bossVariants: BossVariant[] = [
         'IRON_CYCLOPS',
         'ACID_KRAKEN',
@@ -1453,7 +1632,8 @@ export class BombergirlEngine {
       const variantIndex = bossOrder % bossVariants.length;
       const bossVariant = bossVariants[variantIndex];
       const loopBonus = Math.floor(bossOrder / bossVariants.length);
-      const maxHp = Math.max(3, 4 + variantIndex + loopBonus * 2 + tuning.bossHpOffset);
+      const baseHp = stageNum === 1 ? 3 : 4 + variantIndex;
+      const maxHp = Math.max(3, baseHp + loopBonus * 2 + tuning.bossHpOffset);
       const bossSpeed = (1.25 + variantIndex * 0.14 + Math.min(0.45, loopBonus * 0.12)) * tuning.enemySpeedMult;
 
       this.enemies.push({
@@ -1465,7 +1645,7 @@ export class BombergirlEngine {
         hp: maxHp,
         maxHp,
         hitInvulnTimer: 0,
-        summonTimer: 30.0, // Каждые 30 секунд выпускает 3 уродца!
+        summonTimer: 30.0,
         x: bossCell.gx + 0.5,
         y: bossCell.gy + 0.5,
         dirX: -1,
@@ -1476,6 +1656,9 @@ export class BombergirlEngine {
         dashCooldown: 4.0,
         animPhase: 0,
         hitFlash: 0,
+        aiState: 'PATROL',
+        telegraphCooldown: 3.5,
+        bossPhase2Triggered: false,
       });
 
       if (this.mode === 'PLAYING') {
@@ -1496,11 +1679,6 @@ export class BombergirlEngine {
 
     const totalEnemies = Math.min(emptyCells.length, desiredCount);
 
-    // Поэтапное открытие архетипов врагов:
-    // Этапы 1-2: только спокойные Патрульные боты (чтобы игроки втягивались и собирали улучшения)
-    // Этапы 3-5: добавляются Спринтеры
-    // Этапы 6-10: добавляются Подрывники-тактики (убегают от бомб)
-    // После 10 уровня (Этап 11+): появляются Призраки (проходят сквозь ящики)
     let archetypePool: EnemyArchetype[];
     if (stageNum <= 2) {
       archetypePool = ['PATROL', 'PATROL', 'PATROL', 'PATROL'];
@@ -1524,14 +1702,13 @@ export class BombergirlEngine {
           ? 1.55
           : 1.35;
 
-      // Гарантируем, что у каждого врага есть хотя бы 1 свободная соседняя клетка для патрулирования
       const dirs = [
         { x: 1, y: 0 },
         { x: -1, y: 0 },
         { x: 0, y: 1 },
         { x: 0, y: -1 },
       ];
-      let openDirs = dirs.filter((d) => {
+      const openDirs = dirs.filter((d) => {
         const nx = cell.gx + d.x;
         const ny = cell.gy + d.y;
         return (
@@ -1580,6 +1757,8 @@ export class BombergirlEngine {
         dashCooldown: 4.5 + Math.random() * 2.5,
         animPhase: Math.random() * Math.PI * 2,
         hitFlash: 0,
+        aiState: 'PATROL',
+        telegraphCooldown: 4.0 + Math.random() * 3.0,
       });
     }
   }
@@ -1648,71 +1827,45 @@ export class BombergirlEngine {
     const gy = Math.floor(this.player.y);
 
     if (gx < 1 || gx >= this.cols - 1 || gy < 1 || gy >= this.rows - 1) return;
-    // Нельзя ставить бомбу внутри твёрдой стены, ящика или бочки (во время фазы хождения сквозь стены)
     if (this.grid[gy][gx] !== TileType.EMPTY) return;
     if (this.bombs.length >= this.player.maxBombs) return;
     if (this.bombs.some((b) => b.gx === gx && b.gy === gy)) return;
 
-    // УСИЛЕННЫЙ В 5 РАЗ расход энергии с каждой поставленной бомбы (-20⚡, или -10⚡ с Энерго-Реактором)!
-    // Без несгораемого порога — энергия и уровень бомб могут падать всё ниже и ниже!
+    const overdriveMult = this.player.overdriveTimer > 0 ? 0.5 : 1.0;
     const bombEnergyCost =
-      (this.player.freeBombsTimer > 0 ? 0 : this.hasRelic('ENERGY_REACTOR') ? 10.0 : 20.0) *
+      (this.player.freeBombsTimer > 0 ? 0 : this.hasRelic('ENERGY_REACTOR') ? 8.0 : 16.0) *
+      overdriveMult *
       this.getDifficultyTuning().energyDrainMult;
     if (bombEnergyCost > 0 && this.overload.energy > 0) {
       this.overload.energy = Math.max(0, this.overload.energy - bombEnergyCost);
       this.updateOverloadSystem(0);
     }
 
-    // СЕРИЯ «5 БОМБ ПОДРЯД»: единственный способ помимо Кристаллов Энергии восстановить энергию в бою!
-    this.player.rapidBombCount += 1;
-    this.player.rapidBombTimer = 4.5;
-    if (this.player.rapidBombCount >= 5) {
-      this.player.rapidBombCount = 0;
-      this.addComboPoints(60);
-      AudioEngine.playEnergyChime(6);
-      this.shockwaves.push({
-        x: gx + 0.5,
-        y: gy + 0.5,
-        radius: 0.2,
-        maxRadius: 3.1,
-        color: '#00F5D4',
-        life: 0.44,
-        maxLife: 0.44,
-      });
-      this.spawnFloatingText(gx + 0.5, gy - 0.72, I18N[this.lang].fiveBombRechargeToast, '#00F5D4');
-    }
-
     this.player.bombsPlacedCount += 1;
-    // Каждая 50-я бомба — ШТОРМОВОЙ АПОКАЛИПСИС (журчащие молнии Зевса по всем закоулкам, безопасно для игрока!)
-    const isApocalypseBomb = this.player.bombsPlacedCount % 50 === 0;
-    // Каждая 10-я (кроме 50-й) — ЦАРЬ-БОМБА (пробивает всё от стены до стены насквозь!)
-    const isTsarBomb = !isApocalypseBomb && this.player.bombsPlacedCount % 10 === 0;
-    // Бомба-ракетница: расходует запас 🚀 ИЛИ активируется автоматически на каждой 5-й бомбе (если не Царь/Апокалипсис)
+
+    // Только явный запас Ракетниц (без авто-спама 5/10/50!)
     let isRocketBomb = false;
-    if (!isApocalypseBomb && !isTsarBomb) {
-      if (this.player.rocketBombs > 0) {
-        this.player.rocketBombs -= 1;
-        isRocketBomb = true;
-      } else if (this.player.bombsPlacedCount % 5 === 0) {
-        isRocketBomb = true;
-      }
+    if (this.player.rocketBombs > 0) {
+      this.player.rocketBombs -= 1;
+      isRocketBomb = true;
     }
 
-    // Артефакт «Сверхзаряд Синтеза»: каждая 3-я поставленная бомба автоматически получает Супер-Заряд
     if (this.hasRelic('SYNTH_OVERCHARGE') && this.player.bombsPlacedCount % 3 === 0) {
       this.player.superchargeReady = true;
     }
 
     const activeTier = this.getEffectiveWeaponTier();
-    // Ур. 8+ (Неоновый Сапфир): -16% быстрее фитиль; Алтарь Бесплатных Бомб: ещё -18%; Суперзаряд: ещё -20%!
-    let fuseTime = activeTier >= 8 ? 1.93 : 2.3;
+    let fuseTime = activeTier >= 4 ? 2.0 : 2.3;
+    if (this.activeModifiers.includes('VOLATILE_FUSES')) {
+      fuseTime *= 0.8;
+    }
     if (this.player.freeBombsTimer > 0) {
-      fuseTime *= 0.82;
+      fuseTime *= 0.85;
     }
     const isSupercharged = this.player.superchargeReady;
     if (isSupercharged) {
       this.player.superchargeReady = false;
-      fuseTime *= 0.8;
+      fuseTime *= 0.82;
       this.shockwaves.push({
         x: gx + 0.5,
         y: gy + 0.5,
@@ -1723,42 +1876,14 @@ export class BombergirlEngine {
         maxLife: 0.28,
       });
     }
-    if (isApocalypseBomb) {
-      fuseTime = 1.85;
-      this.showScreenBanner('APOCALYPSE', I18N[this.lang].apocalypseBanner, 3.6);
-      this.shockwaves.push({
-        x: gx + 0.5,
-        y: gy + 0.5,
-        radius: 0.2,
-        maxRadius: 3.0,
-        color: '#C084FC',
-        life: 0.48,
-        maxLife: 0.48,
-      });
-      this.shockwaves.push({
-        x: gx + 0.5,
-        y: gy + 0.5,
-        radius: 0.15,
-        maxRadius: 2.1,
-        color: '#7DD3FC',
-        life: 0.4,
-        maxLife: 0.4,
-      });
-      this.spawnFloatingText(gx + 0.5, gy - 0.58, `⚡ ${I18N[this.lang].apocalypseBanner}`, '#E9D5FF');
-    } else if (isTsarBomb) {
-      fuseTime = Math.max(fuseTime, 2.25);
-      this.showScreenBanner('TSAR', I18N[this.lang].tsarDangerBanner, 3.2);
-      this.shockwaves.push({
-        x: gx + 0.5,
-        y: gy + 0.5,
-        radius: 0.2,
-        maxRadius: 2.4,
-        color: '#EF4444',
-        life: 0.4,
-        maxLife: 0.4,
-      });
-      this.spawnFloatingText(gx + 0.5, gy - 0.55, I18N[this.lang].tsarPlacedToast, '#FDE047');
-    } else if (isRocketBomb) {
+
+    let bombRange = this.player.blastRange;
+    if (this.player.catalystRangeBonus > 0) {
+      bombRange = Math.min(4, bombRange + this.player.catalystRangeBonus);
+      this.player.catalystRangeBonus = 0;
+    }
+
+    if (isRocketBomb) {
       this.shockwaves.push({
         x: gx + 0.5,
         y: gy + 0.5,
@@ -1774,25 +1899,24 @@ export class BombergirlEngine {
       id: this.nextEntityId++,
       gx,
       gy,
+      x: gx + 0.5,
+      y: gy + 0.5,
+      slideVx: 0,
+      slideVy: 0,
+      chainDepth: 0,
+      teleportCooldown: 0,
       timer: fuseTime,
       maxTime: fuseTime,
-      range: this.player.blastRange,
+      range: bombRange,
       tier: activeTier,
       tickCount: 0,
       playerLeftTile: false,
       supercharged: isSupercharged,
       isChainTriggered: false,
-      isTsarBomb,
-      isApocalypseBomb,
       isRocketBomb,
     });
 
-    AudioEngine.playFuseTick(isApocalypseBomb ? 0.95 : isRocketBomb ? 0.65 : isSupercharged ? 0.8 : 0);
-    this.emitHud(true);
-  }
-
-  private showScreenBanner(kind: 'TSAR' | 'APOCALYPSE', text: string, duration: number): void {
-    this.activeBanner = { kind, text, timer: duration };
+    AudioEngine.playFuseTick(isRocketBomb ? 0.65 : isSupercharged ? 0.8 : 0);
     this.emitHud(true);
   }
 
@@ -1808,18 +1932,18 @@ export class BombergirlEngine {
     AudioEngine.unlockAndStart();
 
     const dashCost =
-      (this.player.freeBombsTimer > 0 ? 0 : 12.0) * this.getDifficultyTuning().energyDrainMult;
+      (this.player.freeBombsTimer > 0 ? 0 : this.player.overdriveTimer > 0 ? 5.0 : 10.0) *
+      this.getDifficultyTuning().energyDrainMult;
     if (dashCost > 0 && this.overload.energy > 0) {
       this.overload.energy = Math.max(0, this.overload.energy - dashCost);
       this.updateOverloadSystem(0);
     }
 
     const hasTurbo = this.hasRelic('QUANTUM_TURBO');
-    this.player.dashCooldown = hasTurbo ? 2.4 : 4.2;
+    this.player.dashCooldown = hasTurbo ? 2.2 : 3.8;
     this.player.invincibleTimer = Math.max(this.player.invincibleTimer, 0.52);
     this.player.speedBoostTimer = Math.max(this.player.speedBoostTimer, 1.4);
 
-    // Определяем направление рывка по текущему вводу или взгляду
     let dx = this.player.facingX;
     let dy = this.player.facingY;
     if (this.keysHeld.has('KeyA') || this.keysHeld.has('ArrowLeft')) {
@@ -1850,16 +1974,17 @@ export class BombergirlEngine {
     const startX = this.player.x;
     const startY = this.player.y;
     const ghosts: Array<{ x: number; y: number }> = [{ x: startX, y: startY }];
+    const dashPath: Array<{ x: number; y: number }> = [{ x: startX, y: startY }];
 
-    // Пошагово сдвигаем Бомбергёрл вперёд до 1.85 клетки, формируя мощный РЕАКТИВНЫЙ СЛЕД форсажа!
     const steps = 16;
-    const stepLen = 1.85 / steps;
+    const stepLen = 1.9 / steps;
     for (let i = 0; i < steps; i++) {
       const nx = this.player.x + dx * stepLen;
       const ny = this.player.y + dy * stepLen;
       if (this.canPlayerOccupy(nx, ny, this.playerRadius)) {
         this.player.x = nx;
         this.player.y = ny;
+        dashPath.push({ x: nx, y: ny });
         if (i === 4 || i === 8 || i === 12) {
           ghosts.push({ x: nx, y: ny });
         }
@@ -1868,7 +1993,6 @@ export class BombergirlEngine {
       }
     }
 
-    // Реактивная форсажная полоса с ромбами Маха и голографическими фантомами скорости!
     this.dashJetTrails.push({
       x1: startX,
       y1: startY,
@@ -1881,7 +2005,6 @@ export class BombergirlEngine {
       maxLife: 0.62,
     });
 
-    // Плотный выброс реактивного пламени и искр из сопла назад по траектории
     const perpX = -dy;
     const perpY = dx;
     for (let i = 0; i < 28; i++) {
@@ -1916,10 +2039,49 @@ export class BombergirlEngine {
       });
     }
 
-    // Оглушающая квантовая волна вокруг точки завершения рывка
+    // Синергия «Хрустальный Раскол» (DASH_SHATTER): рывок сквозь оглушённого врага раскалывает цель!
+    const canDashShatter =
+      hasTurbo && (this.hasRelic('CRYO_CONDENSER') || this.getEffectiveWeaponTier() >= 3);
+    const activeTier = this.getEffectiveWeaponTier();
+    const stunnedSet = new Set<number>();
+
+    if (canDashShatter) {
+      const survivors: EnemyEntity[] = [];
+      for (const enemy of this.enemies) {
+        const hitAlongDash =
+          enemy.stunTimer > 0 &&
+          dashPath.some((pt) => Math.hypot(enemy.x - pt.x, enemy.y - pt.y) <= 0.72);
+        if (hitAlongDash) {
+          if (enemy.isBoss) {
+            if ((enemy.hitInvulnTimer ?? 0) <= 0) {
+              enemy.hp = Math.max(0, (enemy.hp ?? 1) - 2);
+              enemy.hitInvulnTimer = 0.7;
+              enemy.hitFlash = 0.4;
+              this.hitstopTimer = Math.max(this.hitstopTimer, 0.035);
+              this.spawnFloatingText(enemy.x, enemy.y - 0.55, '❄ SHATTER -2 HP!', '#67E8F9');
+              if (enemy.hp <= 0) {
+                this.onEnemyDestroyed(enemy, activeTier);
+                continue;
+              }
+            }
+            survivors.push(enemy);
+          } else {
+            this.spawnEnergyCrystalBurst(Math.floor(enemy.x), Math.floor(enemy.y), 1, '#67E8F9');
+            this.spawnFloatingText(enemy.x, enemy.y - 0.5, '❄ SHATTER!', '#67E8F9');
+            this.onEnemyDestroyed(enemy, activeTier);
+            stunnedSet.add(enemy.id);
+          }
+        } else {
+          survivors.push(enemy);
+        }
+      }
+      this.enemies = survivors;
+    }
+
     const stunDuration = hasTurbo ? 2.2 : 1.35;
     const waveRadius = hasTurbo ? 2.5 : 2.1;
     for (const enemy of this.enemies) {
+      if (stunnedSet.has(enemy.id)) continue;
       const dist = Math.hypot(enemy.x - this.player.x, enemy.y - this.player.y);
       if (dist <= waveRadius) {
         enemy.stunTimer = Math.max(enemy.stunTimer, stunDuration);
@@ -1998,6 +2160,7 @@ export class BombergirlEngine {
       'HYPER_ROLLERS',
       'STREAK_MASTER',
     ];
+
     for (let i = allRelics.length - 1; i > 0; i--) {
       const j = Math.floor(Math.random() * (i + 1));
       [allRelics[i], allRelics[j]] = [allRelics[j], allRelics[i]];
@@ -2016,7 +2179,6 @@ export class BombergirlEngine {
       [allSupplies[i], allSupplies[j]] = [allSupplies[j], allSupplies[i]];
     }
 
-    // Ровно 3 бонуса на выбор: микс из мгновенных плюшек и постоянных артефактов
     const twoRelics = Math.random() < 0.6;
     const picked: DraftChoice[] = twoRelics
       ? [
@@ -2038,53 +2200,51 @@ export class BombergirlEngine {
   }
 
   /**
-   * Открывает экран выбора 1 из 3 бонусов между этапами и фиксирует реальный перенос прогресса на следующий этап
+   * Открывает экран выбора 1 из 3 бонусов между этапами и фиксирует перенос прогресса на 20-уровневой шкале
    */
   private triggerRelicDraft(): void {
     this.stageMastery += 1;
     const isRu = this.lang === 'ru';
     const carryList: string[] = [];
 
-    // Повышение уровня эволюции и прохождение этапа реально усиливают Бомбергёрл на следующем уровне!
     this.peakTierReached = Math.max(this.peakTierReached, this.overload.tier);
     carryList.push(
       isRu
-        ? `⭐ Ранг Мастерства ${this.stageMastery}: +${this.stageMastery * 8}% очков и энергии · +1 🚀 Ракетница`
-        : `⭐ Mastery Rank ${this.stageMastery}: +${this.stageMastery * 8}% score & energy · +1 🚀 Rocket`
+        ? `⭐ Ранг Мастерства ${this.stageMastery}: +${this.stageMastery * 8}% очков и энергии`
+        : `⭐ Mastery Rank ${this.stageMastery}: +${this.stageMastery * 8}% score & energy`
     );
 
     if (this.peakTierReached >= 2) {
-      const carryEnergy = (this.peakTierReached - 1) * 55;
+      const carryEnergy = (this.peakTierReached - 1) * 45;
       const savedTier = Math.max(1, Math.min(20, Math.floor(carryEnergy / 100) + 1));
       carryList.push(
         isRu
           ? savedTier > 1
-            ? `⚡ Эволюция Ур. ${this.peakTierReached} сохранит стартовый заряд Ур. ${savedTier} (${carryEnergy}⚡)`
-            : `⚡ Эволюция Ур. ${this.peakTierReached} даёт +${carryEnergy}⚡ стартового заряда на следующий этап`
+            ? `⚡ Эволюция Ур. ${this.peakTierReached}/20 сохранит стартовый заряд Ур. ${savedTier} (${carryEnergy}⚡)`
+            : `⚡ Эволюция Ур. ${this.peakTierReached}/20 даёт +${carryEnergy}⚡ стартового заряда`
           : savedTier > 1
-            ? `⚡ Evolution Lv. ${this.peakTierReached} preserves Lv. ${savedTier} start charge (${carryEnergy}⚡)`
-            : `⚡ Evolution Lv. ${this.peakTierReached} carries +${carryEnergy}⚡ start charge into next stage`
-      );
-    }
-    if (this.peakTierReached >= 4) {
-      carryList.push(
-        isRu ? '🛡 За Ур. 4+ эволюции: восстановлен Энергощит на старте' : '🛡 Lv. 4+ bonus: Energy Shield restored on start'
+            ? `⚡ Evolution Lv. ${this.peakTierReached}/20 preserves Lv. ${savedTier} start charge (${carryEnergy}⚡)`
+            : `⚡ Evolution Lv. ${this.peakTierReached}/20 carries +${carryEnergy}⚡ start charge`
       );
     }
     if (this.peakTierReached >= 8) {
       carryList.push(
-        isRu ? '⚡ За Ур. 8+ эволюции: 8 сек бесплатных бомб в начале этапа' : '⚡ Lv. 8+ bonus: 8s free bombs on stage start'
+        isRu ? '🛡 За Ур. 8+ эволюции: восстановлен Энергощит на старте' : '🛡 Lv. 8+ bonus: Energy Shield restored on start'
       );
     }
-    if (this.peakTierReached >= 12) {
+    if (this.peakTierReached >= 14) {
       carryList.push(
-        isRu ? '✨ За Ур. 12+ эволюции: Супер-Заряд + 12 сек ×2 энергии' : '✨ Lv. 12+ bonus: Supercharge + 12s ×2 energy'
+        isRu ? '⚡ За Ур. 14+ эволюции: 8 сек бесплатных бомб в начале этапа' : '⚡ Lv. 14+ bonus: 8s free bombs on stage start'
+      );
+    }
+    if (this.peakTierReached >= 20) {
+      carryList.push(
+        isRu ? '🔥 За Ур. 20/20: Супер-Заряд + 10 сек Овердрайва на старте' : '🔥 Lv. 20/20 bonus: Supercharge + 10s Overdrive on start'
       );
     }
     this.nextStageCarryPerks = carryList;
 
-    // За победу на этапе с Боссом (каждый 2-й этап) автоматически вручаем Трофей Босса!
-    if (this.stage % 2 === 0) {
+    if (this.isBossStage(this.stage)) {
       this.bossTrophyAwarded = true;
       this.player.maxBombs = Math.min(8, this.player.maxBombs + 1);
       this.addComboPoints(60);
@@ -2101,9 +2261,6 @@ export class BombergirlEngine {
     this.callbacks.onRelicDraft?.(this.draftChoices);
   }
 
-  /**
-   * Бесплатное обновление (реролл) 3 бонусов между этапами
-   */
   public rerollInterLevelDraft(): void {
     if (this.mode !== 'RELIC_DRAFT' || this.draftRerollsLeft <= 0) return;
     this.draftRerollsLeft -= 1;
@@ -2112,9 +2269,6 @@ export class BombergirlEngine {
     this.emitHud(true);
   }
 
-  /**
-   * Мгновенно применяет выбранный бонус (1 из 3) и сразу запускает следующий этап с переносом усилений
-   */
   public selectDraftChoice(choice: DraftChoice): void {
     if (this.mode !== 'RELIC_DRAFT') return;
     this.draftChoices = [];
@@ -2139,23 +2293,22 @@ export class BombergirlEngine {
     this.mode = 'PLAYING';
     PlatformSDK.gameplayStart();
 
-    // Реальный перенос прогресса с предыдущего этапа на новый уровень:
-    const minCarryEnergy = Math.max(0, (this.peakTierReached - 1) * 55);
+    const minCarryEnergy = Math.max(0, (this.peakTierReached - 1) * 45);
     if (this.overload.energy < minCarryEnergy) {
       this.overload.energy = minCarryEnergy;
     }
     this.overload.comboTimer = this.overload.maxComboTime;
     this.updateOverloadSystem(0);
 
-    if (this.peakTierReached >= 4) {
+    if (this.peakTierReached >= 8) {
       this.player.hasShield = true;
     }
-    if (this.peakTierReached >= 8) {
+    if (this.peakTierReached >= 14) {
       this.player.freeBombsTimer = Math.max(this.player.freeBombsTimer, 8.0);
     }
-    if (this.peakTierReached >= 12) {
+    if (this.peakTierReached >= 20) {
       this.player.superchargeReady = true;
-      this.player.superconductorTimer = Math.max(this.player.superconductorTimer, 12.0);
+      this.player.overdriveTimer = Math.max(this.player.overdriveTimer, 10.0);
     }
 
     if (choice.kind === 'RELIC') {
@@ -2164,28 +2317,27 @@ export class BombergirlEngine {
         this.spawnFloatingText(this.player.x, this.player.y - 0.55, `${relicInfo.icon} ${relicInfo.title}`, '#C084FC');
       }
     } else {
-      // Применяем мгновенную плюшку прямо на старт нового этапа!
       switch (choice.id) {
         case 'AMMO_PACK':
           this.player.maxBombs = Math.min(8, this.player.maxBombs + 1);
-          this.addComboPoints(45);
-          this.spawnFloatingText(this.player.x, this.player.y - 0.55, '💣 +1 & +45⚡', '#FBBF24');
+          this.addComboPoints(40);
+          this.spawnFloatingText(this.player.x, this.player.y - 0.55, '💣 +1 & +40⚡', '#FBBF24');
           break;
         case 'EVOLUTION_SURGE':
-          this.addComboPoints(100);
+          this.addComboPoints(85);
           this.player.superchargeReady = true;
-          this.spawnFloatingText(this.player.x, this.player.y - 0.55, '⚡ +100⚡ EVOLUTION!', '#38BDF8');
+          this.spawnFloatingText(this.player.x, this.player.y - 0.55, '⚡ +85⚡ EVOLUTION!', '#38BDF8');
           break;
         case 'TACTICAL_KIT':
           this.player.hasShield = true;
-          this.player.freeBombsTimer = Math.max(this.player.freeBombsTimer, 15.0);
-          this.spawnFloatingText(this.player.x, this.player.y - 0.55, '🛡 SHIELD + 15s FREE BOMBS!', '#00F5D4');
+          this.player.freeBombsTimer = Math.max(this.player.freeBombsTimer, 12.0);
+          this.spawnFloatingText(this.player.x, this.player.y - 0.55, '🛡 SHIELD + 12s FREE BOMBS!', '#00F5D4');
           break;
         case 'PHANTOM_ENTRY':
-          this.player.phaseWallTimer = 10.0;
+          this.player.phaseWallTimer = 8.0;
           this.player.hasRam = true;
           this.player.speedLevel = Math.min(7, this.player.speedLevel + 1);
-          this.spawnFloatingText(this.player.x, this.player.y - 0.55, '👻 PHASE 10s + RAM!', '#C084FC');
+          this.spawnFloatingText(this.player.x, this.player.y - 0.55, '👻 PHASE 8s + RAM!', '#C084FC');
           break;
         case 'ORBITAL_OPENER':
           if (this.player.blastRange < 4) {
@@ -2197,9 +2349,9 @@ export class BombergirlEngine {
           this.spawnFloatingText(this.player.x, this.player.y - 0.55, '🚀 ORBITAL OPENER!', '#FB923C');
           break;
         case 'CRYO_OPENER':
-          this.player.superconductorTimer = Math.max(this.player.superconductorTimer, 15.0);
+          this.player.overdriveTimer = Math.max(this.player.overdriveTimer, 12.0);
           for (const enemy of this.enemies) {
-            enemy.stunTimer = Math.max(enemy.stunTimer, 8.0);
+            enemy.stunTimer = Math.max(enemy.stunTimer, 7.0);
             enemy.hitFlash = 0.35;
             this.createLightningArc(this.player.x, this.player.y, enemy.x, enemy.y, '#67E8F9', false, 0.9);
           }
@@ -2212,7 +2364,7 @@ export class BombergirlEngine {
             life: 0.5,
             maxLife: 0.5,
           });
-          this.spawnFloatingText(this.player.x, this.player.y - 0.55, '❄ CRYO 8s + x2⚡!', '#67E8F9');
+          this.spawnFloatingText(this.player.x, this.player.y - 0.55, '❄ CRYO 7s + OVERDRIVE!', '#67E8F9');
           break;
       }
     }
@@ -2231,10 +2383,6 @@ export class BombergirlEngine {
     return this.overload.tier;
   }
 
-  /**
-   * 4. МОНЕТИЗАЦИЯ (КНОПКА 1): «Стихия Молнии (30 сек)»
-   * Мгновенно переводит бомбы минимум в Ур. 9 (Стихия Молнии) и даёт мощный заряд энергии
-   */
   public activateLightningBooster(): void {
     this.player.lightningBoosterTimer = 30.0;
     this.addComboPoints(95);
@@ -2381,8 +2529,9 @@ export class BombergirlEngine {
     if (this.shakeIntensity > 0) {
       this.shakeIntensity = Math.max(0, this.shakeIntensity - dt * 28);
     }
+    this.recoilX *= Math.pow(0.001, dt);
+    this.recoilY *= Math.pow(0.001, dt);
 
-    // В режиме стартового экрана или выбора артефакта мягко анимируем фоновую сцену
     if (this.mode === 'TITLE' || this.mode === 'RELIC_DRAFT') {
       this.updateParticlesAndFX(dt);
       return;
@@ -2397,8 +2546,20 @@ export class BombergirlEngine {
     }
 
     this.elapsedStageTime += dt;
+    if (this.breachTimer > 0) {
+      this.breachTimer = Math.max(0, this.breachTimer - dt);
+    }
+    if (this.playerTeleCooldown > 0) {
+      this.playerTeleCooldown = Math.max(0, this.playerTeleCooldown - dt);
+    }
+    if (this.trapNoticeTimer > 0) {
+      this.trapNoticeTimer = Math.max(0, this.trapNoticeTimer - dt);
+      if (this.trapNoticeTimer === 0) {
+        this.trapNoticeText = null;
+        this.emitHud(true);
+      }
+    }
 
-    // Если идёт переход в квантовый портал — открываем выбор 1 из 3 роглайт-артефактов!
     if (this.stageTransitionTimer > 0) {
       this.stageTransitionTimer -= dt;
       this.updateParticlesAndFX(dt);
@@ -2418,8 +2579,12 @@ export class BombergirlEngine {
     if (this.player.ramCooldown > 0) {
       this.player.ramCooldown = Math.max(0, this.player.ramCooldown - dt);
     }
+    if (this.player.overdriveTimer > 0) {
+      this.player.overdriveTimer = Math.max(0, this.player.overdriveTimer - dt);
+    }
     if (this.player.dashCooldown > 0) {
-      this.player.dashCooldown = Math.max(0, this.player.dashCooldown - dt);
+      const odCool = this.player.overdriveTimer > 0 ? 1.5 : 1.0;
+      this.player.dashCooldown = Math.max(0, this.player.dashCooldown - dt * odCool);
     }
     if (this.player.freeBombsTimer > 0) {
       this.player.freeBombsTimer = Math.max(0, this.player.freeBombsTimer - dt);
@@ -2433,69 +2598,176 @@ export class BombergirlEngine {
     if (this.player.phaseWallTimer > 0) {
       this.player.phaseWallTimer = Math.max(0, this.player.phaseWallTimer - dt);
       if (this.player.phaseWallTimer === 0) {
-        // Безопасный выход из стен, если игрок оказался внутри блока в момент окончания фазы
         this.ensurePlayerOutsideWalls();
         this.emitHud(true);
       }
     }
 
-    if (this.player.rapidBombTimer > 0) {
-      this.player.rapidBombTimer = Math.max(0, this.player.rapidBombTimer - dt);
-      if (this.player.rapidBombTimer === 0 && this.player.rapidBombCount > 0) {
-        this.player.rapidBombCount = 0;
+    // Обновление 10-секундного Блиц-контракта
+    if (this.blitzContract && this.blitzContract.active && !this.blitzContract.completed && !this.blitzContract.failed) {
+      this.blitzContract.timer -= dt;
+      if (this.blitzContract.timer <= 0) {
+        this.blitzContract.timer = 0;
+        this.blitzContract.active = false;
+        this.blitzContract.failed = true;
         this.emitHud(true);
       }
     }
 
-    // Обновление таймеров встряски потрескавшихся ящиков (Таран)
+    // Обновление Телепортов и Шок-плит
+    for (const pad of this.teleportPads) {
+      if (pad.cooldown > 0) pad.cooldown = Math.max(0, pad.cooldown - dt);
+    }
+    this.updateTrapPlates(dt);
+
     for (const hitState of this.crateHits.values()) {
       if (hitState.shakeTimer > 0) {
         hitState.shakeTimer = Math.max(0, hitState.shakeTimer - dt);
       }
     }
 
-    // Обновление шкалы ПЕРЕГРУЗКА / ЭВОЛЮЦИЯ (20 уникальных уровней)
     this.updateOverloadSystem(dt);
-
-    // Движение Бомбергёрл со СГЛАЖИВАНИЕМ УГЛОВ (Corner Assist 35%) + Таран + Сквозь стены
     this.updatePlayerMovement(dt);
 
-    // Компактный всплывающий баннер (Царь-Бомба / Штормовой Апокалипсис)
-    if (this.activeBanner) {
-      this.activeBanner.timer -= dt;
-      if (this.activeBanner.timer <= 0) {
-        this.activeBanner = null;
-        this.emitHud(true);
-      }
-    }
-
-    // Обновление бомб и детонаций
     this.updateBombs(dt);
-
-    // Каскадное распространение молний Зевса «Штормового Апокалипсиса» по всем закоулкам
-    this.updateApocalypseWaves(dt);
-
-    // Обновление орбитальных микро-бомб (Rewarded бустер) и ракет бомбы-ракетницы
     this.updateOrbitalMissiles(dt);
     this.updateRockets(dt);
-
-    // Обновление лучей взрыва и проверка урона
     this.updateBlasts(dt);
-
-    // Обновление 4 типов врагов и режима Ярости
     this.updateEnemies(dt);
-
-    // Проверка подбора бонусов, энерго-кристаллов, Алтаря Стихий и входа в открытый портал
     this.checkPowerUpsAndPortal(dt);
-
-    // Частицы, молнии, компактные осколки, всплывающий текст
     this.updateParticlesAndFX(dt);
 
-    // Периодическое обновление HUD
     this.hudThrottleTimer += dt;
     if (this.hudThrottleTimer >= 0.08) {
       this.hudThrottleTimer = 0;
       this.emitHud(false);
+    }
+  }
+
+  private completeBlitzContract(): void {
+    if (!this.blitzContract || !this.blitzContract.active || this.blitzContract.completed || this.blitzContract.failed) {
+      return;
+    }
+    this.blitzContract.active = false;
+    this.blitzContract.completed = true;
+    this.score += 300 * this.stage;
+    this.addComboPoints(65);
+    this.triggerOverdrive(6.0);
+    this.spawnFloatingText(this.player.x, this.player.y - 0.85, I18N[this.lang].blitzContractDoneToast, '#FDE047');
+    this.emitHud(true);
+  }
+
+  private triggerOverdrive(duration: number): void {
+    const wasActive = this.player.overdriveTimer > 0;
+    this.player.overdriveTimer = Math.max(this.player.overdriveTimer, duration);
+    if (!wasActive) {
+      AudioEngine.playOverdriveStart();
+      this.spawnFloatingText(this.player.x, this.player.y - 0.65, I18N[this.lang].overdriveStartedToast, '#FB923C');
+      this.shockwaves.push({
+        x: this.player.x,
+        y: this.player.y,
+        radius: 0.2,
+        maxRadius: 2.9,
+        color: '#FB923C',
+        life: 0.42,
+        maxLife: 0.42,
+      });
+    }
+  }
+
+  private updateTrapPlates(dt: number): void {
+    const crossDirs = [
+      { dx: 1, dy: 0 },
+      { dx: -1, dy: 0 },
+      { dx: 0, dy: 1 },
+      { dx: 0, dy: -1 },
+    ];
+
+    for (const plate of this.trapPlates) {
+      if (plate.state === 'CHARGING') {
+        plate.timer -= dt;
+        if (plate.timer <= 0) {
+          plate.state = 'COOLDOWN';
+          plate.timer = 6.0;
+          AudioEngine.playTrapPulse();
+          this.shakeIntensity = Math.max(this.shakeIntensity, 7.5);
+          this.shockwaves.push({
+            x: plate.gx + 0.5,
+            y: plate.gy + 0.5,
+            radius: 0.2,
+            maxRadius: 2.9,
+            color: '#FBBF24',
+            life: 0.42,
+            maxLife: 0.42,
+          });
+
+          const hitCells: Array<{ gx: number; gy: number }> = [{ gx: plate.gx, gy: plate.gy }];
+          const ox = plate.gx + 0.5;
+          const oy = plate.gy + 0.5;
+          for (const d of crossDirs) {
+            let endGx = plate.gx;
+            let endGy = plate.gy;
+            for (let step = 1; step <= 2; step++) {
+              const tx = plate.gx + d.dx * step;
+              const ty = plate.gy + d.dy * step;
+              if (tx < 1 || tx >= this.cols - 1 || ty < 1 || ty >= this.rows - 1) break;
+              if (this.grid[ty][tx] === TileType.WALL_SOLID) break;
+              hitCells.push({ gx: tx, gy: ty });
+              endGx = tx;
+              endGy = ty;
+            }
+            if (endGx !== plate.gx || endGy !== plate.gy) {
+              this.createLightningArc(ox, oy, endGx + 0.5, endGy + 0.5, '#FACC15', true, 1.15);
+            }
+          }
+
+          // Шок-волна крестом в 2 клетки оглушает врагов и сбивает телеграф!
+          let stunnedCount = 0;
+          for (const enemy of this.enemies) {
+            const egx = Math.floor(enemy.x);
+            const egy = Math.floor(enemy.y);
+            const inCross = hitCells.some((c) => c.gx === egx && c.gy === egy);
+            if (inCross) {
+              stunnedCount += 1;
+              enemy.stunTimer = Math.max(enemy.stunTimer, 3.0);
+              enemy.hitFlash = 0.35;
+              if (enemy.aiState === 'TELEGRAPH') {
+                enemy.aiState = 'PATROL';
+                enemy.telegraphCells = [];
+                enemy.telegraphTimer = 0;
+              }
+              this.createLightningArc(ox, oy, enemy.x, enemy.y, '#FDE047', true, 1.1);
+            }
+          }
+
+          const dischargeText =
+            stunnedCount > 0
+              ? I18N[this.lang].trapStunnedToast.replace('{n}', String(stunnedCount))
+              : I18N[this.lang].trapDischargedToast;
+          this.spawnFloatingText(ox, plate.gy - 0.15, dischargeText, '#FDE047');
+        }
+      } else if (plate.state === 'COOLDOWN') {
+        plate.timer -= dt;
+        if (plate.timer <= 0) {
+          plate.state = 'IDLE';
+          plate.timer = 0;
+        }
+      } else {
+        // IDLE: активируется при наступании игрока или врага
+        const playerOn = Math.floor(this.player.x) === plate.gx && Math.floor(this.player.y) === plate.gy;
+        const enemyOn = this.enemies.some((e) => Math.floor(e.x) === plate.gx && Math.floor(e.y) === plate.gy);
+        if (playerOn || enemyOn) {
+          plate.state = 'CHARGING';
+          plate.timer = 1.4;
+          AudioEngine.playTelegraphWarn();
+          this.spawnFloatingText(plate.gx + 0.5, plate.gy - 0.15, I18N[this.lang].trapArmedToast, '#FB7185');
+          if (playerOn) {
+            this.trapNoticeText = I18N[this.lang].trapNoticeBanner;
+            this.trapNoticeTimer = 3.2;
+            this.emitHud(true);
+          }
+        }
+      }
     }
   }
 
@@ -2506,10 +2778,9 @@ export class BombergirlEngine {
         this.overload.comboTimer = 0;
       }
     } else if (this.overload.energy > 0) {
-      // Сильный спад энергии при простое (масштабируется уровнем сложности)
       this.overload.energy = Math.max(
         0,
-        this.overload.energy - dt * 14 * this.getDifficultyTuning().energyDrainMult
+        this.overload.energy - dt * 11 * this.getDifficultyTuning().energyDrainMult
       );
     }
 
@@ -2527,9 +2798,8 @@ export class BombergirlEngine {
       Math.min(100, Math.floor(this.overload.energy - activeTierFloor))
     );
 
-    // Враги переходят в режим Ярости на высоких этапах или при мощной Перегрузке (Ур. 13+)
     const effectiveTier = this.getEffectiveWeaponTier();
-    this.overload.isEnraged = effectiveTier >= 13 || (this.stage >= 4 && effectiveTier >= 8) || this.stage >= 7;
+    this.overload.isEnraged = effectiveTier >= 12 || (this.stage >= 4 && effectiveTier >= 7) || this.stage >= 6;
 
     if (prevTier !== this.overload.tier) {
       AudioEngine.setTempoAndTier(this.stage, effectiveTier, this.overload.isEnraged);
@@ -2539,7 +2809,6 @@ export class BombergirlEngine {
         const perk = strings.tierPerks[this.overload.tier - 1] || '';
         const color = TIER_STYLES[this.overload.tier].accent;
 
-        // Каждое повышение уровня даёт фанфары + Суперзаряд следующей бомбы и повышает пик эволюции!
         this.peakTierReached = Math.max(this.peakTierReached, this.overload.tier);
         AudioEngine.playTierUpFanfare(this.overload.tier);
         this.player.superchargeReady = true;
@@ -2552,13 +2821,12 @@ export class BombergirlEngine {
           x: this.player.x,
           y: this.player.y,
           radius: 0.2,
-          maxRadius: this.overload.tier >= 19 ? 4.2 : 2.5,
+          maxRadius: this.overload.tier >= 19 ? 4.2 : this.overload.tier >= 14 ? 3.2 : 2.5,
           color,
           life: 0.45,
           maxLife: 0.45,
         });
       } else {
-        // Уровень упал из-за расхода/спада энергии!
         this.spawnFloatingText(
           this.player.x,
           this.player.y - 0.55,
@@ -2576,20 +2844,11 @@ export class BombergirlEngine {
     const diffMult = this.getDifficultyTuning().energyGainMult;
     const prevEnergy = this.overload.energy;
     this.overload.energy = Math.min(2000, this.overload.energy + amount * shrineMult * masteryMult * diffMult);
-    // На максимальном 20-м уровне повторное заполнение шкалы до 100% заряжает Суперзаряд!
     if (this.overload.tier >= 20 && prevEnergy < 2000 && this.overload.energy >= 2000 && !this.player.superchargeReady) {
       this.player.superchargeReady = true;
+      this.triggerOverdrive(7.0);
       AudioEngine.playElectricZap();
       this.spawnFloatingText(this.player.x, this.player.y - 0.65, I18N[this.lang].superchargeReady, '#C084FC');
-      this.shockwaves.push({
-        x: this.player.x,
-        y: this.player.y,
-        radius: 0.2,
-        maxRadius: 2.8,
-        color: '#7DD3FC',
-        life: 0.4,
-        maxLife: 0.4,
-      });
     }
     this.overload.comboTimer = this.overload.maxComboTime;
     this.updateOverloadSystem(0);
@@ -2633,22 +2892,26 @@ export class BombergirlEngine {
     }
 
     const len = Math.hypot(inputX, inputY);
+    const speedBoostMult =
+      (this.player.speedBoostTimer > 0 ? 1.22 : 1.0) * (this.player.overdriveTimer > 0 ? 1.18 : 1.0);
+    const speed = (this.player.baseSpeed + (this.player.speedLevel - 1) * 0.52) * speedBoostMult;
+
     if (len < 0.05) {
       this.player.vx = 0;
       this.player.vy = 0;
+      this.bombPushTargetId = null;
+      this.bombPushTimer = 0;
       return;
     }
 
-    const speedBoostMult = this.player.speedBoostTimer > 0 ? 1.22 : 1.0;
-    const speed = (this.player.baseSpeed + (this.player.speedLevel - 1) * 0.52) * speedBoostMult;
     this.player.walkCycle += dt * speed * 3.4;
 
-    // Если зажаты сразу две оси (поворот с клавиатуры или стика), проверяем свободу каждой оси,
-    // чтобы не терять скорость вдоль открытого коридора и мгновенно входить в поворот
     const wantX = Math.abs(inputX) > 0.12;
     const wantY = Math.abs(inputY) > 0.12;
     const dirX = wantX ? Math.sign(inputX) : 0;
     const dirY = wantY ? Math.sign(inputY) : 0;
+    this.player.vx = dirX * speed;
+    this.player.vy = dirY * speed;
 
     // Обновляем направление взгляда
     if (Math.abs(inputX) >= Math.abs(inputY)) {
@@ -2669,7 +2932,7 @@ export class BombergirlEngine {
 
       if (xOpen && !yOpen) {
         stepDistX = speed * dt;
-        stepDistY = speed * dt * 0.85; // Для плавного авто-поворота как только откроется проход по Y
+        stepDistY = speed * dt * 0.85;
       } else if (yOpen && !xOpen) {
         stepDistY = speed * dt;
         stepDistX = speed * dt * 0.85;
@@ -2685,195 +2948,313 @@ export class BombergirlEngine {
       stepDistY = speed * dt;
     }
 
-    const cornerAssistRange = 0.46; // До ~45% клетки — персонаж идеально скользит вокруг углов
+    const cornerAssistRange = 0.46;
+    this.pushedBombThisFrame = false;
 
-    // --- ДВИЖЕНИЕ ПО ГОРИЗОНТАЛИ (X) ---
     if (wantX && stepDistX > 0) {
-      const targetX = this.player.x + dirX * stepDistX;
-      if (this.canPlayerOccupy(targetX, this.player.y, r)) {
-        this.player.x = targetX;
-        // Мягкое выравнивание к центру горизонтального коридора, если не нажата вертикаль
-        if (!wantY) {
-          const gy = Math.floor(this.player.y);
-          const gx = Math.floor(this.player.x);
-          const topBlocked = !this.isTileWalkableForPlayer(gx, gy - 1);
-          const botBlocked = !this.isTileWalkableForPlayer(gx, gy + 1);
-          if (topBlocked || botBlocked) {
-            const centerY = gy + 0.5;
-            const diffY = centerY - this.player.y;
-            if (Math.abs(diffY) > 0.005 && Math.abs(diffY) < 0.22) {
-              const align = Math.sign(diffY) * Math.min(Math.abs(diffY), speed * dt * 0.65);
-              if (this.canPlayerOccupy(this.player.x, this.player.y + align, r)) {
-                this.player.y += align;
-              }
-            }
-          }
-        }
-      } else {
-        // 1. Додвигаем вплотную к границе препятствия без зазора
-        const clampedX =
-          dirX > 0
-            ? Math.floor(targetX + r) - r - 0.001
-            : Math.floor(targetX - r) + 1 + r + 0.001;
-        if (
-          (dirX > 0 && clampedX > this.player.x) ||
-          (dirX < 0 && clampedX < this.player.x)
-        ) {
-          if (this.canPlayerOccupy(clampedX, this.player.y, r)) {
-            this.player.x = clampedX;
-          }
-        }
+      this.movePlayerHorizontal(dirX, stepDistX, speed, dt, wantY, dirY, cornerAssistRange);
+    }
+    if (wantY && stepDistY > 0) {
+      this.movePlayerVertical(dirY, stepDistY, speed, dt, wantX, dirX, cornerAssistRange);
+    }
 
-        // 2. Таран мягкого блока по оси X (если собран бонус Тарана — 3 удара разрушают блок)
-        const aheadGx = dirX > 0 ? Math.floor(this.player.x + r + 0.05) : Math.floor(this.player.x - r - 0.05);
-        const curGy = Math.floor(this.player.y);
-        if (
-          this.player.hasRam &&
-          this.player.ramCooldown <= 0 &&
-          this.player.phaseWallTimer <= 0 &&
-          aheadGx >= 1 &&
-          aheadGx < this.cols - 1 &&
-          curGy >= 1 &&
-          curGy < this.rows - 1 &&
-          this.grid[curGy][aheadGx] === TileType.CRATE_SOFT &&
-          Math.abs(this.player.y - (curGy + 0.5)) < 0.42
-        ) {
-          this.ramCrate(aheadGx, curGy, dirX, 0);
+    if (!this.pushedBombThisFrame) {
+      this.bombPushTargetId = null;
+      this.bombPushTimer = 0;
+    }
+  }
+
+  /**
+   * Автоматический пинок бомбы без кнопок — срабатывает ТОЛЬКО когда персонаж
+   * упирается и толкает бомбу в любую из 4 сторон (симметрично по X и Y).
+   */
+  private tryPushBomb(
+    dx: number,
+    dy: number,
+    stepDist: number,
+    dt: number
+  ): 'NONE' | 'PUSHED' | 'BLOCKED' {
+    if (!this.hasBombKickAbility() || this.player.phaseWallTimer > 0) return 'NONE';
+
+    const r = this.playerRadius;
+    const reach = Math.max(stepDist, 0.03);
+    let candidate: BombEntity | null = null;
+    let bestPerp = Infinity;
+
+    for (const b of this.bombs) {
+      if (b.slideVx !== 0 || b.slideVy !== 0 || !b.playerLeftTile || (b.kickCooldown ?? 0) > 0) {
+        continue;
+      }
+      if (dx !== 0) {
+        const perp = Math.abs(this.player.y - (b.gy + 0.5));
+        if (perp > 0.45) continue;
+        const touching =
+          dx > 0
+            ? this.player.x < b.gx + 0.5 && this.player.x + r + reach >= b.gx
+            : this.player.x > b.gx + 0.5 && this.player.x - r - reach <= b.gx + 1;
+        if (touching && perp < bestPerp) {
+          bestPerp = perp;
+          candidate = b;
         }
-
-        // 3. Corner Assist по оси Y: ищем ближайший открытый проход впереди
-        let bestCenterY: number | null = null;
-        let bestDist = Infinity;
-
-        for (let dy = -1; dy <= 1; dy++) {
-          const testGy = curGy + dy;
-          if (!this.isTileWalkableForPlayer(aheadGx, testGy)) continue;
-          const cY = testGy + 0.5;
-          const dist = Math.abs(cY - this.player.y);
-          if (dist <= cornerAssistRange && dist < bestDist) {
-            // Не боремся с явным противоположным нажатием игрока по Y
-            const slideSign = Math.sign(cY - this.player.y);
-            if (!wantY || slideSign === dirY) {
-              bestDist = dist;
-              bestCenterY = cY;
-            }
-          }
-        }
-
-        if (bestCenterY !== null) {
-          const slideDir = Math.sign(bestCenterY - this.player.y);
-          const slideStep = slideDir * Math.min(bestDist, speed * dt * 1.45);
-          if (this.canPlayerOccupy(this.player.x, this.player.y + slideStep, r)) {
-            this.player.y += slideStep;
-            // После сдвига сразу пробуем продвинуться вперёд без потери темпа
-            const retryX = this.player.x + dirX * stepDistX * 0.75;
-            if (this.canPlayerOccupy(retryX, this.player.y, r)) {
-              this.player.x = retryX;
-            }
-          }
+      } else if (dy !== 0) {
+        const perp = Math.abs(this.player.x - (b.gx + 0.5));
+        if (perp > 0.45) continue;
+        const touching =
+          dy > 0
+            ? this.player.y < b.gy + 0.5 && this.player.y + r + reach >= b.gy
+            : this.player.y > b.gy + 0.5 && this.player.y - r - reach <= b.gy + 1;
+        if (touching && perp < bestPerp) {
+          bestPerp = perp;
+          candidate = b;
         }
       }
     }
 
-    // --- ДВИЖЕНИЕ ПО ВЕРТИКАЛИ (Y) ---
-    if (wantY && stepDistY > 0) {
-      const targetY = this.player.y + dirY * stepDistY;
-      if (this.canPlayerOccupy(this.player.x, targetY, r)) {
-        this.player.y = targetY;
-        // Мягкое выравнивание к центру вертикального коридора, если не нажата горизонталь
-        if (!wantX) {
-          const gx = Math.floor(this.player.x);
-          const gy = Math.floor(this.player.y);
-          const leftBlocked = !this.isTileWalkableForPlayer(gx - 1, gy);
-          const rightBlocked = !this.isTileWalkableForPlayer(gx + 1, gy);
-          if (leftBlocked || rightBlocked) {
-            const centerX = gx + 0.5;
-            const diffX = centerX - this.player.x;
-            if (Math.abs(diffX) > 0.005 && Math.abs(diffX) < 0.22) {
-              const align = Math.sign(diffX) * Math.min(Math.abs(diffX), speed * dt * 0.65);
-              if (this.canPlayerOccupy(this.player.x + align, this.player.y, r)) {
-                this.player.x += align;
-              }
+    if (!candidate) return 'NONE';
+
+    const nextGx = candidate.gx + dx;
+    const nextGy = candidate.gy + dy;
+    const inBounds = nextGx >= 1 && nextGx < this.cols - 1 && nextGy >= 1 && nextGy < this.rows - 1;
+    const tileEmpty = inBounds && this.grid[nextGy][nextGx] === TileType.EMPTY;
+    const hasAdjBomb =
+      inBounds && this.bombs.some((other) => other.id !== candidate!.id && other.gx === nextGx && other.gy === nextGy);
+    const hasAdjEnemy =
+      inBounds &&
+      this.enemies.some(
+        (e) =>
+          Math.hypot(e.x - (candidate!.x + dx * 0.55), e.y - (candidate!.y + dy * 0.55)) <
+          (e.isBoss ? 0.68 : 0.52)
+      );
+
+    if (!tileEmpty && !hasAdjBomb && !hasAdjEnemy) {
+      return 'BLOCKED';
+    }
+
+    if (this.bombPushTargetId !== candidate.id) {
+      this.bombPushTargetId = candidate.id;
+      this.bombPushTimer = 0;
+    }
+    this.bombPushTimer += dt;
+
+    if (this.bombPushTimer >= 0.055) {
+      candidate.slideVx = dx * 8.8;
+      candidate.slideVy = dy * 8.8;
+      candidate.kickedByPlayer = true;
+      candidate.kickCooldown = 0.22;
+      this.bombPushTargetId = null;
+      this.bombPushTimer = 0;
+      AudioEngine.playBombKick();
+      this.spawnFloatingText(candidate.x, candidate.y - 0.35, '🥾!', '#FDE047');
+    }
+
+    return 'PUSHED';
+  }
+
+  private movePlayerHorizontal(
+    dirX: number,
+    stepDistX: number,
+    speed: number,
+    dt: number,
+    wantY: boolean,
+    dirY: number,
+    cornerAssistRange: number
+  ): void {
+    const r = this.playerRadius;
+    const targetX = this.player.x + dirX * stepDistX;
+
+    if (this.canPlayerOccupy(targetX, this.player.y, r)) {
+      this.player.x = targetX;
+      if (!wantY) {
+        const gy = Math.floor(this.player.y);
+        const gx = Math.floor(this.player.x);
+        const topBlocked = !this.isTileWalkableForPlayer(gx, gy - 1);
+        const botBlocked = !this.isTileWalkableForPlayer(gx, gy + 1);
+        if (topBlocked || botBlocked) {
+          const centerY = gy + 0.5;
+          const diffY = centerY - this.player.y;
+          if (Math.abs(diffY) > 0.005 && Math.abs(diffY) < 0.22) {
+            const align = Math.sign(diffY) * Math.min(Math.abs(diffY), speed * dt * 0.65);
+            if (this.canPlayerOccupy(this.player.x, this.player.y + align, r)) {
+              this.player.y += align;
             }
           }
         }
-      } else {
-        // 1. Додвигаем вплотную к границе препятствия без зазора
-        const clampedY =
-          dirY > 0
-            ? Math.floor(targetY + r) - r - 0.001
-            : Math.floor(targetY - r) + 1 + r + 0.001;
-        if (
-          (dirY > 0 && clampedY > this.player.y) ||
-          (dirY < 0 && clampedY < this.player.y)
-        ) {
-          if (this.canPlayerOccupy(this.player.x, clampedY, r)) {
-            this.player.y = clampedY;
-          }
+      }
+      return;
+    }
+
+    const clampedX =
+      dirX > 0 ? Math.floor(targetX + r) - r - 0.001 : Math.floor(targetX - r) + 1 + r + 0.001;
+    if ((dirX > 0 && clampedX > this.player.x) || (dirX < 0 && clampedX < this.player.x)) {
+      if (this.canPlayerOccupy(clampedX, this.player.y, r)) {
+        this.player.x = clampedX;
+      }
+    }
+
+    const pushStatus = this.tryPushBomb(dirX, 0, stepDistX, dt);
+    if (pushStatus === 'PUSHED') {
+      this.pushedBombThisFrame = true;
+      return;
+    }
+
+    const aheadGx = dirX > 0 ? Math.floor(this.player.x + r + 0.06) : Math.floor(this.player.x - r - 0.06);
+    const curGy = Math.floor(this.player.y);
+
+    // Таран мягкого блока по оси X
+    if (
+      this.player.hasRam &&
+      this.player.ramCooldown <= 0 &&
+      this.player.phaseWallTimer <= 0 &&
+      aheadGx >= 1 &&
+      aheadGx < this.cols - 1 &&
+      curGy >= 1 &&
+      curGy < this.rows - 1 &&
+      this.grid[curGy][aheadGx] === TileType.CRATE_SOFT &&
+      Math.abs(this.player.y - (curGy + 0.5)) < 0.42
+    ) {
+      this.ramCrate(aheadGx, curGy, dirX, 0);
+    }
+
+    // Corner Assist по оси Y (не срабатывает, если игрок упёрся в толкаемую бомбу)
+    let bestCenterY: number | null = null;
+    let bestDist = Infinity;
+
+    for (let dy = -1; dy <= 1; dy++) {
+      const testGy = curGy + dy;
+      if (!this.isTileWalkableForPlayer(aheadGx, testGy)) continue;
+      const cY = testGy + 0.5;
+      const dist = Math.abs(cY - this.player.y);
+      if (dist <= cornerAssistRange && dist < bestDist) {
+        const slideSign = Math.sign(cY - this.player.y);
+        if (!wantY || slideSign === dirY) {
+          bestDist = dist;
+          bestCenterY = cY;
         }
+      }
+    }
 
-        // 2. Таран мягкого блока по оси Y (3 столкновения разрушают блок)
-        const aheadGy = dirY > 0 ? Math.floor(this.player.y + r + 0.05) : Math.floor(this.player.y - r - 0.05);
-        const curGx = Math.floor(this.player.x);
-        if (
-          this.player.hasRam &&
-          this.player.ramCooldown <= 0 &&
-          this.player.phaseWallTimer <= 0 &&
-          curGx >= 1 &&
-          curGx < this.cols - 1 &&
-          aheadGy >= 1 &&
-          aheadGy < this.rows - 1 &&
-          this.grid[aheadGy][curGx] === TileType.CRATE_SOFT &&
-          Math.abs(this.player.x - (curGx + 0.5)) < 0.42
-        ) {
-          this.ramCrate(curGx, aheadGy, 0, dirY);
+    if (bestCenterY !== null) {
+      const slideDir = Math.sign(bestCenterY - this.player.y);
+      const slideStep = slideDir * Math.min(bestDist, speed * dt * 1.45);
+      if (this.canPlayerOccupy(this.player.x, this.player.y + slideStep, r)) {
+        this.player.y += slideStep;
+        const retryX = this.player.x + dirX * stepDistX * 0.75;
+        if (this.canPlayerOccupy(retryX, this.player.y, r)) {
+          this.player.x = retryX;
         }
+      }
+    }
+  }
 
-        // 3. Corner Assist по оси X: ищем ближайший открытый проход впереди
-        let bestCenterX: number | null = null;
-        let bestDist = Infinity;
+  private movePlayerVertical(
+    dirY: number,
+    stepDistY: number,
+    speed: number,
+    dt: number,
+    wantX: boolean,
+    dirX: number,
+    cornerAssistRange: number
+  ): void {
+    const r = this.playerRadius;
+    const targetY = this.player.y + dirY * stepDistY;
 
-        for (let dx = -1; dx <= 1; dx++) {
-          const testGx = curGx + dx;
-          if (!this.isTileWalkableForPlayer(testGx, aheadGy)) continue;
-          const cX = testGx + 0.5;
-          const dist = Math.abs(cX - this.player.x);
-          if (dist <= cornerAssistRange && dist < bestDist) {
-            const slideSign = Math.sign(cX - this.player.x);
-            if (!wantX || slideSign === dirX) {
-              bestDist = dist;
-              bestCenterX = cX;
+    if (this.canPlayerOccupy(this.player.x, targetY, r)) {
+      this.player.y = targetY;
+      if (!wantX) {
+        const gx = Math.floor(this.player.x);
+        const gy = Math.floor(this.player.y);
+        const leftBlocked = !this.isTileWalkableForPlayer(gx - 1, gy);
+        const rightBlocked = !this.isTileWalkableForPlayer(gx + 1, gy);
+        if (leftBlocked || rightBlocked) {
+          const centerX = gx + 0.5;
+          const diffX = centerX - this.player.x;
+          if (Math.abs(diffX) > 0.005 && Math.abs(diffX) < 0.22) {
+            const align = Math.sign(diffX) * Math.min(Math.abs(diffX), speed * dt * 0.65);
+            if (this.canPlayerOccupy(this.player.x + align, this.player.y, r)) {
+              this.player.x += align;
             }
           }
         }
+      }
+      return;
+    }
 
-        if (bestCenterX !== null) {
-          const slideDir = Math.sign(bestCenterX - this.player.x);
-          const slideStep = slideDir * Math.min(bestDist, speed * dt * 1.45);
-          if (this.canPlayerOccupy(this.player.x + slideStep, this.player.y, r)) {
-            this.player.x += slideStep;
-            const retryY = this.player.y + dirY * stepDistY * 0.75;
-            if (this.canPlayerOccupy(this.player.x, retryY, r)) {
-              this.player.y = retryY;
-            }
-          }
+    const clampedY =
+      dirY > 0 ? Math.floor(targetY + r) - r - 0.001 : Math.floor(targetY - r) + 1 + r + 0.001;
+    if ((dirY > 0 && clampedY > this.player.y) || (dirY < 0 && clampedY < this.player.y)) {
+      if (this.canPlayerOccupy(this.player.x, clampedY, r)) {
+        this.player.y = clampedY;
+      }
+    }
+
+    const pushStatus = this.tryPushBomb(0, dirY, stepDistY, dt);
+    if (pushStatus === 'PUSHED') {
+      this.pushedBombThisFrame = true;
+      return;
+    }
+
+    const aheadGy = dirY > 0 ? Math.floor(this.player.y + r + 0.06) : Math.floor(this.player.y - r - 0.06);
+    const curGx = Math.floor(this.player.x);
+
+    // Таран мягкого блока по оси Y
+    if (
+      this.player.hasRam &&
+      this.player.ramCooldown <= 0 &&
+      this.player.phaseWallTimer <= 0 &&
+      curGx >= 1 &&
+      curGx < this.cols - 1 &&
+      aheadGy >= 1 &&
+      aheadGy < this.rows - 1 &&
+      this.grid[aheadGy][curGx] === TileType.CRATE_SOFT &&
+      Math.abs(this.player.x - (curGx + 0.5)) < 0.42
+    ) {
+      this.ramCrate(curGx, aheadGy, 0, dirY);
+    }
+
+    // Corner Assist по оси X (не срабатывает, если игрок упёрся в толкаемую бомбу)
+    let bestCenterX: number | null = null;
+    let bestDist = Infinity;
+
+    for (let dx = -1; dx <= 1; dx++) {
+      const testGx = curGx + dx;
+      if (!this.isTileWalkableForPlayer(testGx, aheadGy)) continue;
+      const cX = testGx + 0.5;
+      const dist = Math.abs(cX - this.player.x);
+      if (dist <= cornerAssistRange && dist < bestDist) {
+        const slideSign = Math.sign(cX - this.player.x);
+        if (!wantX || slideSign === dirX) {
+          bestDist = dist;
+          bestCenterX = cX;
+        }
+      }
+    }
+
+    if (bestCenterX !== null) {
+      const slideDir = Math.sign(bestCenterX - this.player.x);
+      const slideStep = slideDir * Math.min(bestDist, speed * dt * 1.45);
+      if (this.canPlayerOccupy(this.player.x + slideStep, this.player.y, r)) {
+        this.player.x += slideStep;
+        const retryY = this.player.y + dirY * stepDistY * 0.75;
+        if (this.canPlayerOccupy(this.player.x, retryY, r)) {
+          this.player.y = retryY;
         }
       }
     }
   }
 
   /**
-   * Таран разрушаемого блока: втыкаемся 3 раза — на 1-м и 2-м появляются светящиеся трещины, на 3-м блок разлетается!
+   * Таран разрушаемого блока (с синергией RAM_LAUNCH — 2 удара вместо 3!)
    */
   private ramCrate(gx: number, gy: number, dirX: number, dirY: number): void {
     if (this.grid[gy]?.[gx] !== TileType.CRATE_SOFT) return;
     const key = `${gx},${gy}`;
     const prev = this.crateHits.get(key);
     const hits = (prev ? prev.hits : 0) + 1;
+    const maxHits = this.hasBombKickAbility() ? 2 : 3;
 
-    this.player.ramCooldown = 0.28;
+    this.player.ramCooldown = 0.26;
     AudioEngine.playBlockRam(hits);
-    this.shakeIntensity = Math.max(this.shakeIntensity, hits >= 3 ? 7.5 : 3.2);
+    this.shakeIntensity = Math.max(this.shakeIntensity, hits >= maxHits ? 7.5 : 3.2);
 
     // Искры от удара тараном
     for (let i = 0; i < (hits >= 3 ? 12 : 7); i++) {
@@ -2895,10 +3276,11 @@ export class BombergirlEngine {
       });
     }
 
-    if (hits >= 3) {
+    if (hits >= maxHits) {
       this.crateHits.delete(key);
+      this.armoredCrates.delete(key);
       this.destroyCrate(gx, gy, 0, true);
-      this.spawnFloatingText(gx + 0.5, gy + 0.2, '💥 3/3!', '#FB923C');
+      this.spawnFloatingText(gx + 0.5, gy + 0.2, `💥 ${hits}/${maxHits}!`, '#FB923C');
     } else {
       this.crateHits.set(key, {
         hits,
@@ -2906,7 +3288,7 @@ export class BombergirlEngine {
         lastHitDirX: dirX,
         lastHitDirY: dirY,
       });
-      this.spawnFloatingText(gx + 0.5, gy + 0.2, `💥 ${hits}/3`, '#FBBF24');
+      this.spawnFloatingText(gx + 0.5, gy + 0.2, `💥 ${hits}/${maxHits}`, '#FBBF24');
     }
   }
 
@@ -2998,8 +3380,14 @@ export class BombergirlEngine {
     const r = this.playerRadius;
 
     for (const bomb of this.bombs) {
+      if ((bomb.teleportCooldown ?? 0) > 0) {
+        bomb.teleportCooldown = Math.max(0, (bomb.teleportCooldown ?? 0) - dt);
+      }
+      if ((bomb.kickCooldown ?? 0) > 0) {
+        bomb.kickCooldown = Math.max(0, (bomb.kickCooldown ?? 0) - dt);
+      }
+
       if (!bomb.playerLeftTile) {
-        // Бомба становится твёрдой только когда хитбокс Бомбергёрл полностью покинул её клетку (AABB)
         const overlapsBombTile =
           this.player.x + r > bomb.gx &&
           this.player.x - r < bomb.gx + 1 &&
@@ -3010,6 +3398,120 @@ export class BombergirlEngine {
         }
       }
 
+      // Скольжение пнутой бомбы по коридорам
+      if (bomb.slideVx !== 0 || bomb.slideVy !== 0) {
+        const nextX = bomb.x + bomb.slideVx * dt;
+        const nextY = bomb.y + bomb.slideVy * dt;
+        const leadX = nextX + Math.sign(bomb.slideVx) * 0.36;
+        const leadY = nextY + Math.sign(bomb.slideVy) * 0.36;
+        const lgx = Math.floor(leadX);
+        const lgy = Math.floor(leadY);
+
+        let stopped = false;
+        if (
+          lgx < 1 ||
+          lgx >= this.cols - 1 ||
+          lgy < 1 ||
+          lgy >= this.rows - 1 ||
+          this.grid[lgy]?.[lgx] !== TileType.EMPTY
+        ) {
+          bomb.x = bomb.gx + 0.5;
+          bomb.y = bomb.gy + 0.5;
+          bomb.slideVx = 0;
+          bomb.slideVy = 0;
+          bomb.kickCooldown = 0.22;
+          stopped = true;
+        }
+
+        if (!stopped) {
+          const hitBomb = this.bombs.find(
+            (other) => other.id !== bomb.id && Math.hypot(other.x - nextX, other.y - nextY) < 0.72
+          );
+          if (hitBomb) {
+            bomb.x = bomb.gx + 0.5;
+            bomb.y = bomb.gy + 0.5;
+            bomb.slideVx = 0;
+            bomb.slideVy = 0;
+            bomb.kickCooldown = 0.25;
+            stopped = true;
+            // Синергия KICK_CHAIN: столкновение пнутой бомбы с другой вызывает усиленную цепную детонацию!
+            if (this.hasBombKickAbility() && this.hasRelic('CHAIN_DETONATOR')) {
+              bomb.range = Math.min(5, bomb.range + 1);
+              bomb.timer = 0;
+              hitBomb.timer = Math.min(hitBomb.timer, 0.08);
+              hitBomb.isChainTriggered = true;
+              hitBomb.chainDepth = (bomb.chainDepth ?? 0) + 1;
+              this.spawnFloatingText(bomb.x, bomb.y - 0.5, '⚡ KICK CHAIN!', '#FBBF24');
+            }
+          }
+        }
+
+        if (!stopped) {
+          const hitEnemy = this.enemies.find(
+            (e) => Math.hypot(e.x - nextX, e.y - nextY) < (e.isBoss ? 0.65 : 0.48)
+          );
+          if (hitEnemy) {
+            bomb.x = bomb.gx + 0.5;
+            bomb.y = bomb.gy + 0.5;
+            bomb.slideVx = 0;
+            bomb.slideVy = 0;
+            bomb.kickCooldown = 0.25;
+            bomb.timer = Math.min(bomb.timer, 0.45);
+            stopped = true;
+            if (hitEnemy.aiState === 'TELEGRAPH') {
+              hitEnemy.aiState = 'STAGGERED';
+              hitEnemy.telegraphTimer = 0;
+              hitEnemy.telegraphCells = [];
+              hitEnemy.stunTimer = 2.6;
+              AudioEngine.playStaggerBreak();
+              this.spawnFloatingText(hitEnemy.x, hitEnemy.y - 0.55, I18N[this.lang].staggerBreakToast, '#FDE047');
+            } else {
+              hitEnemy.stunTimer = Math.max(hitEnemy.stunTimer, 0.9);
+            }
+            hitEnemy.hitFlash = 0.28;
+          }
+        }
+
+        if (!stopped) {
+          bomb.x = nextX;
+          bomb.y = nextY;
+          bomb.gx = Math.floor(bomb.x);
+          bomb.gy = Math.floor(bomb.y);
+
+          // Квантовый телепорт для скользящей бомбы
+          if ((bomb.teleportCooldown ?? 0) <= 0) {
+            const pad = this.teleportPads.find(
+              (p) => p.cooldown <= 0 && Math.hypot(bomb.x - (p.gx + 0.5), bomb.y - (p.gy + 0.5)) < 0.35
+            );
+            if (pad) {
+              const pair = this.teleportPads.find((p) => p.gx === pad.pairGx && p.gy === pad.pairGy);
+              if (pair && !this.bombs.some((b) => b.id !== bomb.id && b.gx === pair.gx && b.gy === pair.gy)) {
+                bomb.gx = pair.gx;
+                bomb.gy = pair.gy;
+                bomb.x = pair.gx + 0.5;
+                bomb.y = pair.gy + 0.5;
+                bomb.teleportCooldown = 0.7;
+                pad.cooldown = 0.8;
+                pair.cooldown = 0.8;
+                AudioEngine.playTeleportWarp();
+                this.shockwaves.push({
+                  x: pair.gx + 0.5,
+                  y: pair.gy + 0.5,
+                  radius: 0.15,
+                  maxRadius: 1.5,
+                  color: '#38BDF8',
+                  life: 0.3,
+                  maxLife: 0.3,
+                });
+              }
+            }
+          }
+        }
+      } else {
+        bomb.x = bomb.gx + 0.5;
+        bomb.y = bomb.gy + 0.5;
+      }
+
       bomb.timer -= dt;
       const elapsed = bomb.maxTime - bomb.timer;
       const expectedTicks = Math.floor(elapsed / 0.42);
@@ -3018,7 +3520,6 @@ export class BombergirlEngine {
         AudioEngine.playFuseTick(Math.min(1, elapsed / bomb.maxTime));
       }
 
-      // Искры от фитиля / электро-ядра / чёрной сингулярности / астрального шторма
       if (Math.random() < dt * 18) {
         const style = TIER_STYLES[bomb.tier];
         const sparkColor =
@@ -3026,14 +3527,16 @@ export class BombergirlEngine {
             ? Math.random() < 0.5
               ? '#7DD3FC'
               : '#C084FC'
-            : bomb.tier === 19 && Math.random() < 0.45
-            ? '#09090B'
+            : bomb.tier === 19
+            ? Math.random() < 0.5
+              ? '#05030A'
+              : '#C084FC'
             : bomb.supercharged && Math.random() < 0.4
             ? '#FEF08A'
             : style.spark;
         this.particles.push({
-          x: bomb.gx + 0.5 + (Math.random() - 0.5) * 0.25,
-          y: bomb.gy + 0.35 + (Math.random() - 0.5) * 0.25,
+          x: bomb.x + (Math.random() - 0.5) * 0.25,
+          y: bomb.y - 0.15 + (Math.random() - 0.5) * 0.25,
           z: 0.45,
           vx: (Math.random() - 0.5) * 2.2,
           vy: (Math.random() - 0.5) * 2.2,
@@ -3055,10 +3558,7 @@ export class BombergirlEngine {
   }
 
   /**
-   * Детонация бомбы с 20 уровнями эволюции — каждый уровень со своим цветом и уникальной механикой!
-   * - Взрыв ВСЕГДА идёт строго по 4 прямым коридорам и НИКОГДА не заворачивает за угол!
-   * - Ур. 19 (ПРЕДПОСЛЕДНИЙ): Чёрная Молния
-   * - Ур. 20 (ФИНАЛЬНЫЙ): Астральный Шторм (искрящиеся светло-синие и фиолетовые переплетающиеся молнии)
+   * Детонация бомбы с полными 20 уровнями эволюции
    */
   private detonateBomb(bomb: BombEntity, harmlessToPlayer: boolean = false): void {
     const idx = this.bombs.findIndex((b) => b.id === bomb.id);
@@ -3074,58 +3574,39 @@ export class BombergirlEngine {
 
     const tier = bomb.tier;
     const style = TIER_STYLES[tier];
-    if (bomb.isApocalypseBomb) {
-      this.detonateStormApocalypse(bomb);
-      return;
-    }
-    const isTsar = Boolean(bomb.isTsarBomb);
-    if (isTsar) {
-      AudioEngine.playTsarExplosion();
-      this.showScreenBanner('TSAR', I18N[this.lang].tsarDangerBanner, 1.45);
-    } else {
-      AudioEngine.playExplosion(tier);
-    }
+    AudioEngine.playExplosion(tier);
 
-    // Плавный рост отдачи и микро-хитстопа к финальным уровням (для Царь-Бомбы — максимальный сейсмический удар!)
-    const targetShake = isTsar
-      ? 24
-      : tier === 20
-      ? 19
-      : tier === 19
-      ? 17
-      : tier >= 14
-      ? 13
-      : tier >= 9
-      ? 9.5
-      : 5.5 + tier * 0.45;
+    const targetShake =
+      tier === 20 ? 18 : tier === 19 ? 16 : tier >= 14 ? 11 + (tier - 14) * 0.8 : 5.5 + tier * 0.45;
     this.shakeIntensity = Math.max(this.shakeIntensity, targetShake);
-    if (isTsar) {
-      this.hitstopTimer = 0.065;
-    } else if (tier >= 15) {
-      this.hitstopTimer = tier === 20 ? 0.055 : tier === 19 ? 0.048 : 0.028;
+    if (tier >= 14) {
+      this.hitstopTimer = Math.max(this.hitstopTimer, tier >= 19 ? 0.048 : 0.028);
     }
 
-    // Ур. 16+: +1 к дальности взрыва (макс. 5 клеток); Царь-Бомба: от стены до стены до самого конца арены!
-    const effectiveRange = isTsar
-      ? Math.max(this.cols, this.rows)
-      : style.extraRange
-      ? Math.min(5, bomb.range + 1)
-      : Math.min(4, bomb.range);
-    const isPowerfulBlast = isTsar || style.hasLightning || effectiveRange >= 3;
-    if (isPowerfulBlast && !style.hasLightning && !isTsar) {
+    // Направленная отдача камеры от эпицентра взрыва
+    const rdx = bomb.gx + 0.5 - this.player.x;
+    const rdy = bomb.gy + 0.5 - this.player.y;
+    const rd = Math.max(0.5, Math.hypot(rdx, rdy));
+    this.recoilX += (rdx / rd) * (tier >= 14 ? 4.8 : 2.8);
+    this.recoilY += (rdy / rd) * (tier >= 14 ? 4.8 : 2.8);
+
+    // Ур. 4+: цепная бомба получает +1 к дальности; Ур. 18+: постоянный бонус +1 к дальности
+    const chainBonus = (bomb.chainDepth ?? 0) > 0 && tier >= 4 ? 1 : 0;
+    const effectiveRange = Math.min(5, bomb.range + chainBonus + (style.extraRange ? 1 : 0));
+    const isPowerfulBlast = style.hasLightning || effectiveRange >= 3;
+    if (isPowerfulBlast && !style.hasLightning) {
       AudioEngine.playElectricZap();
     }
 
-    // Бомба-ракетница: запускает залп из 4 самонаводящихся ракет во все стороны!
     if (bomb.isRocketBomb) {
       this.launchSalvoRockets(bomb.gx, bomb.gy, tier);
     }
 
-    // Ур. 4+ (Лаймовый Разгон): ускорение Бомбергёрл +22% на 1.8 сек
-    if (tier >= 4 && !harmlessToPlayer) {
+    // Ур. 8+ (Форсаж): ускорение Бомбергёрл +22% на 1.8 сек
+    if (tier >= 8 && !harmlessToPlayer) {
       this.player.speedBoostTimer = Math.max(this.player.speedBoostTimer, 1.8);
     }
-    // Суперзаряженная бомба: золотая ударная волна
+
     if (bomb.supercharged) {
       this.shockwaves.push({
         x: bomb.gx + 0.5,
@@ -3138,53 +3619,38 @@ export class BombergirlEngine {
       });
     }
 
-    if (isTsar) {
-      this.spawnEnergyCrystalBurst(bomb.gx, bomb.gy, 1, '#FDE047');
-      this.spawnFloatingText(bomb.gx + 0.5, bomb.gy - 0.65, I18N[this.lang].tsarBlastToast, '#FDE047');
-      this.shockwaves.push({
-        x: bomb.gx + 0.5,
-        y: bomb.gy + 0.5,
-        radius: 0.25,
-        maxRadius: 4.4,
-        color: '#FDE047',
-        life: 0.56,
-        maxLife: 0.56,
-      });
-      this.shockwaves.push({
-        x: bomb.gx + 0.5,
-        y: bomb.gy + 0.5,
-        radius: 0.15,
-        maxRadius: 3.1,
-        color: '#EF4444',
-        life: 0.48,
-        maxLife: 0.48,
-      });
-    }
-
-    // Компактная вспышка ударной волны строго в эпицентре
     this.shockwaves.push({
       x: bomb.gx + 0.5,
       y: bomb.gy + 0.5,
       radius: 0.2,
-      maxRadius: tier >= 19 ? 1.8 : tier >= 14 ? 1.45 : 1.05,
-      color: tier === 20 ? '#7DD3FC' : tier === 19 ? '#C084FC' : style.accent,
-      life: tier >= 19 ? 0.42 : tier >= 14 ? 0.36 : 0.28,
-      maxLife: tier >= 19 ? 0.42 : tier >= 14 ? 0.36 : 0.28,
+      maxRadius: tier === 20 ? 2.1 : tier === 19 ? 1.85 : tier >= 14 ? 1.5 : 1.05,
+      color: tier === 20 ? '#7DD3FC' : tier === 19 ? '#05030A' : style.accent,
+      life: tier >= 19 ? 0.44 : tier >= 14 ? 0.36 : 0.28,
+      maxLife: tier >= 19 ? 0.44 : tier >= 14 ? 0.36 : 0.28,
     });
     if (tier === 20) {
-      // Второе переплетающееся фиолетовое кольцо для Астрального Шторма (Ур. 20)
       this.shockwaves.push({
         x: bomb.gx + 0.5,
         y: bomb.gy + 0.5,
         radius: 0.12,
-        maxRadius: 2.2,
+        maxRadius: 2.3,
         color: '#C084FC',
         life: 0.48,
         maxLife: 0.48,
       });
+    } else if (tier === 19) {
+      this.shockwaves.push({
+        x: bomb.gx + 0.5,
+        y: bomb.gy + 0.5,
+        radius: 0.12,
+        maxRadius: 2.15,
+        color: '#C084FC',
+        life: 0.46,
+        maxLife: 0.46,
+      });
     }
 
-    this.spawnBlastCell(bomb.gx, bomb.gy, tier, true, harmlessToPlayer, isTsar);
+    this.spawnBlastCell(bomb.gx, bomb.gy, tier, true, harmlessToPlayer);
 
     const dirs = [
       { dx: 1, dy: 0 },
@@ -3196,9 +3662,8 @@ export class BombergirlEngine {
     const armEndpoints: Array<{ gx: number; gy: number }> = [];
     const blastCellsThisDetonation: Array<{ gx: number; gy: number }> = [{ gx: bomb.gx, gy: bomb.gy }];
     let hitsThisBlast = 0;
+    let barrelDetonatedHere = false;
 
-    // Распространение лучей строго по 4 прямым направлениям — взрыв НИКОГДА не заворачивает за угол!
-    // Царь-Бомба (каждая 10-я) пробивает ВСЁ от внешней стены до внешней стены сквозь любые препятствия!
     for (const dir of dirs) {
       let lastGx = bomb.gx;
       let lastGy = bomb.gy;
@@ -3210,47 +3675,36 @@ export class BombergirlEngine {
         if (tx < 1 || tx >= this.cols - 1 || ty < 1 || ty >= this.rows - 1) break;
 
         const tile = this.grid[ty][tx];
-        if (tile === TileType.WALL_SOLID) {
-          if (isTsar) {
-            // Царь-Бомба пронзает внутренние неразрушимые колонны насквозь, продолжая луч до самой стены!
-            lastGx = tx;
-            lastGy = ty;
-            this.spawnBlastCell(tx, ty, tier, false, harmlessToPlayer, true);
-            blastCellsThisDetonation.push({ gx: tx, gy: ty });
-            continue;
-          }
-          break;
-        }
+        if (tile === TileType.WALL_SOLID) break;
 
         lastGx = tx;
         lastGy = ty;
 
-        // Цепная детонация других бомб на прямой линии луча с микро-паузой 0.16с
+        // Ур. 3+: мгновенная цепная детонация 0.08с
         const otherBomb = this.bombs.find((b) => b.gx === tx && b.gy === ty);
         if (otherBomb) {
-          otherBomb.timer = Math.min(otherBomb.timer, 0.16);
+          otherBomb.timer = Math.min(otherBomb.timer, tier >= 3 ? 0.08 : 0.18);
           otherBomb.isChainTriggered = true;
+          otherBomb.chainDepth = (bomb.chainDepth ?? 0) + 1;
         }
 
         if (tile === TileType.BARREL_EXPLOSIVE) {
           hitsThisBlast += 1;
+          barrelDetonatedHere = true;
           this.detonateBarrel(tx, ty, tier, harmlessToPlayer);
-          this.spawnBlastCell(tx, ty, tier, false, harmlessToPlayer, isTsar);
+          this.spawnBlastCell(tx, ty, tier, false, harmlessToPlayer);
           blastCellsThisDetonation.push({ gx: tx, gy: ty });
-          if (!isTsar) {
-            break;
-          }
+          break;
         } else if (tile === TileType.CRATE_SOFT) {
           hitsThisBlast += 1;
           this.destroyCrate(tx, ty, tier, false);
-          this.spawnBlastCell(tx, ty, tier, false, harmlessToPlayer, isTsar);
+          this.spawnBlastCell(tx, ty, tier, false, harmlessToPlayer);
           blastCellsThisDetonation.push({ gx: tx, gy: ty });
-          // На Ур. 1–14 мягкий ящик останавливает луч; на Ур. 15–20 и для Царь-Бомбы луч пробивает ящики насквозь!
-          if (!style.piercesCrates && !isTsar) {
+          if (!style.piercesCrates) {
             break;
           }
         } else {
-          this.spawnBlastCell(tx, ty, tier, false, harmlessToPlayer, isTsar);
+          this.spawnBlastCell(tx, ty, tier, false, harmlessToPlayer);
           blastCellsThisDetonation.push({ gx: tx, gy: ty });
         }
       }
@@ -3260,16 +3714,47 @@ export class BombergirlEngine {
       }
     }
 
-    // Подсчёт попаданий по врагам для комбо-системы и кристаллов энергии
+    let enemyHitCount = 0;
     for (const enemy of this.enemies) {
       const egx = Math.floor(enemy.x);
       const egy = Math.floor(enemy.y);
       if (blastCellsThisDetonation.some((c) => c.gx === egx && c.gy === egy)) {
         hitsThisBlast += 1;
+        enemyHitCount += 1;
       }
     }
 
-    // Артефакт «Пиро-Резонанс»: цепная детонация 2+ бомб роняет Кристалл Энергии и золотую волну
+    // Проверка Блиц-контракта первых 10 секунд
+    if (this.blitzContract && this.blitzContract.active) {
+      if (this.blitzContract.kind === 'DOUBLE_HIT' && hitsThisBlast >= 2) {
+        this.completeBlitzContract();
+      } else if (this.blitzContract.kind === 'BARREL_OR_FOE' && (enemyHitCount > 0 || barrelDetonatedHere)) {
+        this.completeBlitzContract();
+      }
+    }
+
+    // Ур. 5+ (Импульс): оглушает и отталкивает ближайших врагов на 1 клетку от взрыва
+    if (tier >= 5) {
+      for (const enemy of this.enemies) {
+        if (enemy.isBoss) continue;
+        const dx = enemy.x - (bomb.gx + 0.5);
+        const dy = enemy.y - (bomb.gy + 0.5);
+        const dist = Math.hypot(dx, dy);
+        if (dist <= 2.3 && dist > 0.35) {
+          enemy.stunTimer = Math.max(enemy.stunTimer, 1.3);
+          enemy.hitFlash = 0.25;
+          const kx = Math.abs(dx) >= Math.abs(dy) ? Math.sign(dx) : 0;
+          const ky = Math.abs(dy) > Math.abs(dx) ? Math.sign(dy) : 0;
+          const targetGx = Math.floor(enemy.x) + kx;
+          const targetGy = Math.floor(enemy.y) + ky;
+          if (this.canEnemyEnterTile(enemy, targetGx, targetGy)) {
+            enemy.x = targetGx + 0.5;
+            enemy.y = targetGy + 0.5;
+          }
+        }
+      }
+    }
+
     if (bomb.isChainTriggered && this.hasRelic('PYRO_RESONANCE')) {
       this.spawnEnergyCrystalBurst(bomb.gx, bomb.gy, 1, '#F59E0B');
       this.shockwaves.push({
@@ -3284,17 +3769,19 @@ export class BombergirlEngine {
       this.spawnFloatingText(bomb.gx + 0.5, bomb.gy - 0.55, '🌋 RESONANCE!', '#FBBF24');
     }
 
-    // СЕРИЯ ТОЧНЫХ ПОДРЫВОВ (Precision Streak): даёт очки и роняет Кристаллы Энергии (энергия только с кристаллов или 5 бомб подряд!)
     if (hitsThisBlast > 0) {
       this.player.precisionStreak += 1;
-      const isStreakMaster = this.hasRelic('STREAK_MASTER');
-      if (isStreakMaster) {
+      AudioEngine.playComboHit(this.player.precisionStreak);
+      if (this.hasRelic('STREAK_MASTER')) {
         this.score += 150 * this.player.precisionStreak;
       }
       this.advanceMission('STREAK', this.player.precisionStreak, true);
 
-      if (this.player.precisionStreak >= 3 && this.player.precisionStreak % 2 === 1) {
-        this.spawnEnergyCrystalBurst(bomb.gx, bomb.gy, 1, '#38BDF8');
+      if (this.player.precisionStreak >= 3) {
+        this.triggerOverdrive(7.0);
+        if (this.player.precisionStreak % 2 === 1) {
+          this.spawnEnergyCrystalBurst(bomb.gx, bomb.gy, 1, '#38BDF8');
+        }
       }
       if (this.player.precisionStreak >= 2) {
         this.spawnFloatingText(
@@ -3305,7 +3792,12 @@ export class BombergirlEngine {
         );
       }
 
-      // Артефакт «Крио-Конденсатор»: каждый 3-й точный взрыв подряд замораживает врагов вокруг
+      // Ур. 12+: каждая 3-я точная волна заряжает Суперзаряд
+      if (tier >= 12 && this.player.precisionStreak % 3 === 0) {
+        this.player.superchargeReady = true;
+        this.spawnFloatingText(this.player.x, this.player.y - 0.7, I18N[this.lang].superchargeReady, '#F472B6');
+      }
+
       if (this.hasRelic('CRYO_CONDENSER') && this.player.precisionStreak % 3 === 0) {
         for (const enemy of this.enemies) {
           if (Math.hypot(enemy.x - (bomb.gx + 0.5), enemy.y - (bomb.gy + 0.5)) <= 3.4) {
@@ -3327,110 +3819,63 @@ export class BombergirlEngine {
       this.player.precisionStreak = 0;
     }
 
-    // Ур. 6–8 (Мятный Кристалл / Крио-Плазма): оглушающая / ледяная ударная волна по ближайшим врагам
-    if (tier >= 6 && tier < 9) {
-      const pulseRadius = tier >= 7 ? 2.4 : 2.1;
-      const stunDur = tier >= 7 ? 2.0 : 1.2;
-      for (const enemy of this.enemies) {
-        const dist = Math.hypot(enemy.x - (bomb.gx + 0.5), enemy.y - (bomb.gy + 0.5));
-        if (dist <= pulseRadius && dist > 0.4 && enemy.stunTimer < stunDur) {
-          enemy.stunTimer = stunDur;
-          enemy.hitFlash = 0.3;
-          this.spawnFloatingText(enemy.x, enemy.y - 0.35, tier >= 7 ? '❄ ICE' : '✦ STUN', style.accent);
-        }
-      }
-    }
-
-    // Ур. 9–20 (или мощные взрывы с дальностью >= 3): ветвистые молнии!
+    // Ур. 9+ (Стихия Молнии) или дальность >= 3: цепные молнии (Ур. 10+ пробивает 1 колонну!)
     if (isPowerfulBlast) {
       this.triggerChainLightningFromBlast(bomb.gx, bomb.gy, tier, armEndpoints);
     }
 
-    // Ур. 13+ (Розовая Плазма): каждый 2-й взрыв выпускает самонаводящуюся искровую дугу в ближайшего врага
-    if (tier >= 13 && this.player.bombsDetonatedCount % 2 === 0 && this.enemies.length > 0) {
+    // Боевой Овердрайв: каждый взрыв выпускает дополнительную искровую дугу во врага рядом
+    if (this.player.overdriveTimer > 0 && this.enemies.length > 0) {
       let closestEnemy: EnemyEntity | null = null;
-      let bestDist = 6.5;
+      let bestDist = 4.5;
       for (const enemy of this.enemies) {
         const d = Math.hypot(enemy.x - (bomb.gx + 0.5), enemy.y - (bomb.gy + 0.5));
-        if (d > 0.5 && d < bestDist) {
+        if (d > 0.4 && d < bestDist) {
           bestDist = d;
           closestEnemy = enemy;
         }
       }
       if (closestEnemy) {
-        const arcColor = tier === 20 ? '#7DD3FC' : tier === 19 ? '#A855F7' : '#F472B6';
-        if (tier === 20) {
-          this.createAstralBraidedArc(bomb.gx + 0.5, bomb.gy + 0.5, closestEnemy.x, closestEnemy.y, 1.15);
-        } else {
-          this.createLightningArc(
-            bomb.gx + 0.5,
-            bomb.gy + 0.5,
-            closestEnemy.x,
-            closestEnemy.y,
-            arcColor,
-            true,
-            1.1,
-            style.isBlackLightning
-          );
-        }
-        closestEnemy.stunTimer = Math.max(closestEnemy.stunTimer, 1.8);
-        closestEnemy.hitFlash = 0.35;
-        this.score += 60;
-        this.spawnFloatingText(closestEnemy.x, closestEnemy.y - 0.45, '⚡ +60', arcColor);
+        this.createLightningArc(bomb.gx + 0.5, bomb.gy + 0.5, closestEnemy.x, closestEnemy.y, '#FB923C', true, 1.15);
+        closestEnemy.stunTimer = Math.max(closestEnemy.stunTimer, 1.5);
+        closestEnemy.hitFlash = 0.3;
       }
     }
 
-    // Ур. 18+ (Золотая Сверхновая / Чёрная Молния / Астральный Шторм): авто-разряд в ближайший ящик или врага!
-    if (tier >= 18) {
+    // Ур. 20 (Астральный Шторм): авто-разряд переплетённой молнии в ближайший ящик + Овердрайв!
+    if (tier === 20) {
       let bestCrate: { gx: number; gy: number; dist: number } | null = null;
       for (let r = 1; r < this.rows - 1; r++) {
         for (let c = 1; c < this.cols - 1; c++) {
           if (this.grid[r][c] === TileType.CRATE_SOFT) {
             const d = Math.hypot(c - bomb.gx, r - bomb.gy);
-            if (d <= 4.2 && (!bestCrate || d < bestCrate.dist)) {
+            if (d <= 4.5 && (!bestCrate || d < bestCrate.dist)) {
               bestCrate = { gx: c, gy: r, dist: d };
             }
           }
         }
       }
       if (bestCrate) {
-        if (tier === 20) {
-          this.createAstralBraidedArc(bomb.gx + 0.5, bomb.gy + 0.5, bestCrate.gx + 0.5, bestCrate.gy + 0.5, 1.25);
-        } else {
-          this.createLightningArc(
-            bomb.gx + 0.5,
-            bomb.gy + 0.5,
-            bestCrate.gx + 0.5,
-            bestCrate.gy + 0.5,
-            style.lightningPrimary,
-            true,
-            1.25,
-            style.isBlackLightning
-          );
-        }
+        this.createAstralBraidedArc(bomb.gx + 0.5, bomb.gy + 0.5, bestCrate.gx + 0.5, bestCrate.gy + 0.5, 1.3);
         this.destroyCrate(bestCrate.gx, bestCrate.gy, tier, false);
         hitsThisBlast += 1;
       }
     }
 
-    // Затягивающая комбо-награда: попадание по 3+ целям даёт КОМБО-очки, а 4+ цели (или редкий шанс) роняют 1 Кристалл Энергии!
     if (hitsThisBlast >= 3) {
       const tuning = this.getDifficultyTuning();
       this.score += Math.round(180 * tuning.scoreMult);
       const comboText = I18N[this.lang].comboHitLabel.replace('{n}', String(hitsThisBlast));
       this.spawnFloatingText(bomb.gx + 0.5, bomb.gy - 0.55, `${comboText} ×${hitsThisBlast}`, '#FDE047');
 
-      if (hitsThisBlast >= 4 || Math.random() < 0.25 * tuning.lootDropMult) {
-        this.spawnEnergyCrystalBurst(bomb.gx, bomb.gy, 1, '#FDE047');
+      if (style.isRainbow || hitsThisBlast >= 4 || Math.random() < 0.25 * tuning.lootDropMult) {
+        this.spawnEnergyCrystalBurst(bomb.gx, bomb.gy, 1, style.isRainbow ? '#FDE047' : style.accent);
       }
     }
   }
 
   /**
-   * Детонация Взрывной Реактор-Бочки биома:
-   * - Взрывается строго по 4 прямым линиям (не заворачивает за угол!)
-   * - Роняет 2 Кристалла Энергии на месте взрыва (энергия восстанавливается только с кристаллов или 5 бомб подряд!)
-   * - Активирует особый эффект текущего биома (Плазма, Кислота, Магма, Крио, Бездна)
+   * Детонация Взрывной Реактор-Бочки биома
    */
   private detonateBarrel(
     gx: number,
@@ -3449,6 +3894,12 @@ export class BombergirlEngine {
 
     this.score += 180;
     this.advanceMission('BARRELS', 1);
+    if (this.blitzContract && this.blitzContract.active && this.blitzContract.kind === 'BARREL_OR_FOE') {
+      this.completeBlitzContract();
+    }
+    if (this.getEffectiveWeaponTier() >= 6) {
+      this.player.catalystRangeBonus = 1;
+    }
     this.shakeIntensity = Math.max(this.shakeIntensity, 13);
 
     this.spawnFloatingText(gx + 0.5, gy - 0.35, I18N[this.lang].barrelDetonated, biome.barrelRing);
@@ -3492,7 +3943,6 @@ export class BombergirlEngine {
       }
     }
 
-    // Уникальный стихийный эффект бочки в зависимости от текущего из 5 Биомов:
     if (biomeIdx === 1 || biomeIdx === 3) {
       for (const enemy of this.enemies) {
         if (Math.hypot(enemy.x - (gx + 0.5), enemy.y - (gy + 0.5)) <= 3.2) {
@@ -3506,13 +3956,13 @@ export class BombergirlEngine {
       target.stunTimer = Math.max(target.stunTimer, 2.4);
     }
 
-    // Оставляет 1 Кристалл Энергии рядом с местом взрыва бочки (2 с реликвией)
     this.spawnEnergyCrystalBurst(gx, gy, hasChainRelic ? 2 : 1, biome.barrelRing);
   }
 
   private spawnEnergyOrb(gx: number, gy: number, color: string): void {
     if (this.energyOrbs.length >= 8) return;
     if (this.energyOrbs.some((o) => o.gx === gx && o.gy === gy)) return;
+    const burnGrace = this.getDifficultyTuning().lootBurnGrace + (this.hasRelic('CRATE_ALCHEMIST') ? 0.6 : 0);
     this.energyOrbs.push({
       id: this.nextEntityId++,
       gx,
@@ -3521,6 +3971,7 @@ export class BombergirlEngine {
       y: gy + 0.5,
       bobPhase: Math.random() * Math.PI * 2,
       color,
+      burnProtectionTimer: burnGrace,
     });
   }
 
@@ -3710,182 +4161,6 @@ export class BombergirlEngine {
     this.rockets = alive;
   }
 
-  /**
-   * «ШТОРМОВОЙ АПОКАЛИПСИС» (каждая 50-я бомба):
-   * - Взрывает ВСЁ вокруг по всей арене, КРОМЕ ИГРОКА (100% безопасно для Бомбергёрл!)
-   * - Заворачивает во все дырки, проходы и закоулки насквозь с помощью приоритетного волнового обхода
-   * - Визуал: изящные журчащие молнии Зевса с фиолетовыми переплетениями!
-   */
-  private detonateStormApocalypse(bomb: BombEntity): void {
-    AudioEngine.playStormApocalypse();
-    this.showScreenBanner('APOCALYPSE', I18N[this.lang].apocalypseBanner, 2.8);
-    this.shakeIntensity = Math.max(this.shakeIntensity, 22);
-    this.hitstopTimer = 0.06;
-    this.spawnEnergyCrystalBurst(bomb.gx, bomb.gy, 1, '#C084FC');
-    this.spawnFloatingText(bomb.gx + 0.5, bomb.gy - 0.65, `⚡ ${I18N[this.lang].apocalypseBanner}`, '#E9D5FF');
-
-    // Тройная грозовая волна в эпицентре
-    this.shockwaves.push(
-      {
-        x: bomb.gx + 0.5,
-        y: bomb.gy + 0.5,
-        radius: 0.25,
-        maxRadius: 5.5,
-        color: '#C084FC',
-        life: 0.65,
-        maxLife: 0.65,
-      },
-      {
-        x: bomb.gx + 0.5,
-        y: bomb.gy + 0.5,
-        radius: 0.18,
-        maxRadius: 4.2,
-        color: '#7DD3FC',
-        life: 0.55,
-        maxLife: 0.55,
-      },
-      {
-        x: bomb.gx + 0.5,
-        y: bomb.gy + 0.5,
-        radius: 0.1,
-        maxRadius: 2.6,
-        color: '#FFFFFF',
-        life: 0.42,
-        maxLife: 0.42,
-      }
-    );
-
-    // Волновой приоритетный обход (Dijkstra) из эпицентра: молния затекает во ВСЕ проходы и закоулки
-    // и пробивает внутренние колонны насквозь, охватывая 100% клеток внутри внешней рамки арены!
-    const distMap = new Map<string, number>();
-    const parentMap = new Map<string, { gx: number; gy: number }>();
-    const startKey = `${bomb.gx},${bomb.gy}`;
-    distMap.set(startKey, 0);
-    parentMap.set(startKey, { gx: bomb.gx, gy: bomb.gy });
-
-    const pq: Array<{ gx: number; gy: number; dist: number }> = [
-      { gx: bomb.gx, gy: bomb.gy, dist: 0 },
-    ];
-    const dirs = [
-      { dx: 1, dy: 0 },
-      { dx: -1, dy: 0 },
-      { dx: 0, dy: 1 },
-      { dx: 0, dy: -1 },
-    ];
-
-    while (pq.length > 0) {
-      let bestIdx = 0;
-      for (let i = 1; i < pq.length; i++) {
-        if (pq[i].dist < pq[bestIdx].dist) bestIdx = i;
-      }
-      const cur = pq.splice(bestIdx, 1)[0];
-      const curKey = `${cur.gx},${cur.gy}`;
-      if (cur.dist > (distMap.get(curKey) ?? Infinity) + 1e-6) continue;
-
-      for (const d of dirs) {
-        const nx = cur.gx + d.dx;
-        const ny = cur.gy + d.dy;
-        if (nx < 1 || nx >= this.cols - 1 || ny < 1 || ny >= this.rows - 1) continue;
-        const tile = this.grid[ny][nx];
-        // Открытые проходы, ящики и бочки имеют меньший вес — молния сперва резво заворачивает во все закоулки,
-        // а затем пронизывает насквозь и внутренние колонны!
-        const stepCost = tile === TileType.WALL_SOLID ? 1.45 : 1.0;
-        const nd = cur.dist + stepCost;
-        const nKey = `${nx},${ny}`;
-        if (nd < (distMap.get(nKey) ?? Infinity)) {
-          distMap.set(nKey, nd);
-          parentMap.set(nKey, { gx: cur.gx, gy: cur.gy });
-          pq.push({ gx: nx, gy: ny, dist: nd });
-        }
-      }
-    }
-
-    for (const [key, dist] of distMap.entries()) {
-      const [gxStr, gyStr] = key.split(',');
-      const gx = Number(gxStr);
-      const gy = Number(gyStr);
-      const parent = parentMap.get(key) || { gx: bomb.gx, gy: bomb.gy };
-      this.apocalypseQueue.push({
-        gx,
-        gy,
-        fromGx: parent.gx,
-        fromGy: parent.gy,
-        delay: dist * 0.036,
-        tier: 20,
-      });
-    }
-
-    // Немедленно запускаем эпицентр на текущем кадре
-    this.updateApocalypseWaves(0);
-    this.emitHud(true);
-  }
-
-  private updateApocalypseWaves(dt: number): void {
-    if (this.zeusBabbleCooldown > 0) {
-      this.zeusBabbleCooldown = Math.max(0, this.zeusBabbleCooldown - dt);
-    }
-    if (this.apocalypseQueue.length === 0) return;
-
-    const pending: typeof this.apocalypseQueue = [];
-    let firedCount = 0;
-
-    for (const node of this.apocalypseQueue) {
-      node.delay -= dt;
-      if (node.delay > 0) {
-        pending.push(node);
-        continue;
-      }
-
-      firedCount += 1;
-      const { gx, gy, fromGx, fromGy, tier } = node;
-      const tile = this.grid[gy]?.[gx];
-
-      // Цепная детонация других бомб в клетке
-      const otherBomb = this.bombs.find((b) => b.gx === gx && b.gy === gy);
-      if (otherBomb) {
-        otherBomb.timer = Math.min(otherBomb.timer, 0.12);
-        otherBomb.isChainTriggered = true;
-      }
-
-      if (tile === TileType.BARREL_EXPLOSIVE) {
-        this.detonateBarrel(gx, gy, tier, true);
-      } else if (tile === TileType.CRATE_SOFT) {
-        this.destroyCrate(gx, gy, tier, false);
-      }
-
-      // Безопасная для игрока клетка «Штормового Апокалипсиса»
-      this.spawnBlastCell(gx, gy, tier, gx === fromGx && gy === fromGy, true, false, true);
-
-      // Изящная журчащая молния Зевса с фиолетовыми переплетениями, затекающая из родительской клетки в текущую!
-      if (gx !== fromGx || gy !== fromGy) {
-        this.lightningArcs.push({
-          x1: fromGx + 0.5,
-          y1: fromGy + 0.5,
-          x2: gx + 0.5,
-          y2: gy + 0.5,
-          points: [
-            { x: fromGx + 0.5, y: fromGy + 0.5 },
-            { x: gx + 0.5, y: gy + 0.5 },
-          ],
-          timer: 0.72,
-          maxTime: 0.72,
-          color: '#7DD3FC',
-          secondaryColor: '#C084FC',
-          widthScale: 1.08,
-          isZeusStream: true,
-          strandPhase: Math.random() * Math.PI * 2,
-        });
-      }
-    }
-
-    this.apocalypseQueue = pending;
-
-    if (firedCount > 0 && this.zeusBabbleCooldown <= 0) {
-      AudioEngine.playZeusBabble();
-      this.zeusBabbleCooldown = 0.085;
-    }
-  }
-
   private spawnBlastCell(
     gx: number,
     gy: number,
@@ -3896,19 +4171,13 @@ export class BombergirlEngine {
     isApocalypseBlast: boolean = false
   ): void {
     const existing = this.blasts.find((b) => b.gx === gx && b.gy === gy);
-    const dur = isApocalypseBlast ? 0.85 : isTsarBlast ? 0.65 : tier >= 19 ? 0.5 : tier >= 14 ? 0.44 : 0.36;
-    const safeForPlayer = isApocalypseBlast ? true : harmlessToPlayer;
+    const dur = tier >= 19 ? 0.46 : tier >= 14 ? 0.41 : tier >= 9 ? 0.37 : 0.33;
+    const safeForPlayer = harmlessToPlayer;
     if (existing) {
       existing.timer = Math.max(existing.timer, dur);
       existing.maxTime = Math.max(existing.maxTime, dur);
       existing.tier = Math.max(existing.tier, tier) as WeaponTier;
-      if (isTsarBlast) {
-        existing.isTsarBlast = true;
-      }
-      if (isApocalypseBlast) {
-        existing.isApocalypseBlast = true;
-        existing.harmlessToPlayer = true;
-      } else if (!safeForPlayer && !existing.isApocalypseBlast) {
+      if (!safeForPlayer) {
         existing.harmlessToPlayer = false;
       }
     } else {
@@ -3925,61 +4194,50 @@ export class BombergirlEngine {
       });
     }
 
-    // Всплеск частиц в клетке взрыва
     const style = TIER_STYLES[tier];
-    const count = isApocalypseBlast
-      ? isCenter
-        ? 22
-        : 4
-      : isTsarBlast
-      ? isCenter
-        ? 24
-        : 8
-      : isCenter
-      ? tier >= 19
-        ? 20
-        : 14
-      : tier >= 19
-      ? 9
-      : 6;
+    const count = isCenter ? (tier >= 19 ? 16 : 12) : tier >= 19 ? 8 : 5;
     for (let i = 0; i < count; i++) {
       const angle = Math.random() * Math.PI * 2;
-      const spd = 1.4 + Math.random() * (isApocalypseBlast || isTsarBlast || tier >= 19 ? 4.4 : 3.8);
-      let particleColor: string;
-      if (isApocalypseBlast) {
-        particleColor =
-          i % 4 === 0 ? '#FFFFFF' : i % 4 === 1 ? '#7DD3FC' : i % 4 === 2 ? '#C084FC' : '#E879F9';
-      } else if (isTsarBlast) {
-        particleColor = i % 3 === 0 ? '#FFFFFF' : i % 3 === 1 ? '#FDE047' : '#EF4444';
-      } else if (tier === 20) {
-        particleColor = i % 3 === 0 ? '#FFFFFF' : i % 3 === 1 ? '#7DD3FC' : '#C084FC';
-      } else if (tier === 19) {
-        particleColor = i % 3 === 0 ? '#05020C' : i % 3 === 1 ? '#C084FC' : '#F3E8FF';
-      } else if (style.isRainbow) {
-        const hue = (this.globalTime * 240 + i * 45) % 360;
-        particleColor = `hsl(${hue}, 95%, 65%)`;
-      } else {
-        particleColor = i % 2 === 0 ? '#FFFFFF' : style.spark;
-      }
+      const spd = 1.4 + Math.random() * (tier >= 19 ? 4.2 : 3.5);
+      const particleColor =
+        tier === 20
+          ? i % 3 === 0
+            ? '#FFFFFF'
+            : i % 3 === 1
+            ? '#7DD3FC'
+            : '#C084FC'
+          : tier === 19
+          ? i % 3 === 0
+            ? '#05030A'
+            : i % 3 === 1
+            ? '#C084FC'
+            : '#E9D5FF'
+          : i % 2 === 0
+          ? '#FFFFFF'
+          : style.spark;
       this.particles.push({
         x: gx + 0.5,
         y: gy + 0.5,
         z: 0.25,
         vx: Math.cos(angle) * spd,
         vy: Math.sin(angle) * spd,
-        vz: 1.5 + Math.random() * 2.8,
-        size: isApocalypseBlast ? 2.0 + Math.random() * 2.4 : 2.5 + Math.random() * 3.0,
+        vz: 1.5 + Math.random() * 2.6,
+        size: 2.5 + Math.random() * 2.6,
         color: particleColor,
         alpha: 1,
-        life: 0.32 + Math.random() * 0.22,
-        maxLife: 0.54,
+        life: 0.3 + Math.random() * 0.2,
+        maxLife: 0.5,
         gravity: true,
       });
     }
   }
 
   /**
-   * Ветвистые разряды молний (Ур. 9–18 цветные, Ур. 19 Чёрная Молния, Ур. 20 Астральный Шторм с переплетёнными светло-синими и фиолетовыми молниями!)
+   * Ветвистые разряды молний (Ур. 9–20):
+   * - Ур. 9–13: стихийные молнии (Ур. 10+ пробивает 1 колонну, Ур. 11+ двойные ветви)
+   * - Ур. 14–18: Красная Электробомба (+145% ширины), Рубиновый пробой, Платина, Радуга, Сверхновая
+   * - Ур. 19: ЧЁРНАЯ СИНГУЛЯРНОСТЬ (source-over чёрные разряды с фиолетовой каймой)
+   * - Ур. 20: АСТРАЛЬНЫЙ ШТОРМ (переплетённые нити #7DD3FC + #C084FC)
    */
   private triggerChainLightningFromBlast(
     originGx: number,
@@ -3990,38 +4248,44 @@ export class BombergirlEngine {
     const style = TIER_STYLES[tier];
     const ox = originGx + 0.5;
     const oy = originGy + 0.5;
-    const isBlack = style.isBlackLightning;
     const isAstral = style.isAstralStorm;
-    const rainbowHue = (this.globalTime * 220) % 360;
-    const primaryColor = style.isRainbow ? `hsl(${rainbowHue}, 95%, 65%)` : style.lightningPrimary;
-    const secondaryColor = style.isRainbow ? `hsl(${(rainbowHue + 120) % 360}, 95%, 68%)` : style.lightningSecondary;
+    const isBlack = style.isBlackLightning;
+    const isRedElectro = tier === 14;
+    const primaryColor = style.lightningPrimary;
+    const secondaryColor = style.lightningSecondary;
 
-    // 1. Молнии вдоль каждого луча взрыва
     for (const end of armEndpoints) {
       if (isAstral) {
-        // Ур. 20 (ФИНАЛЬНЫЙ): Двойная искрящаяся светло-синяя + фиолетовая переплетённая спираль молний!
-        this.createAstralBraidedArc(ox, oy, end.gx + 0.5, end.gy + 0.5, 1.45);
+        this.createAstralBraidedArc(ox, oy, end.gx + 0.5, end.gy + 0.5, 1.48);
         this.createLightningArc(ox, oy, end.gx + 0.5, end.gy + 0.5, '#7DD3FC', true, 0.9, false);
         this.createLightningArc(ox, oy, end.gx + 0.5, end.gy + 0.5, '#C084FC', true, 0.9, false);
+      } else if (isBlack) {
+        this.createLightningArc(ox, oy, end.gx + 0.5, end.gy + 0.5, '#05030A', true, 1.55, true);
+        this.createLightningArc(ox, oy, end.gx + 0.5, end.gy + 0.5, '#C084FC', false, 0.95, false);
       } else {
-        const widthMain = tier === 19 ? 1.55 : tier === 14 ? 1.45 : tier >= 15 ? 1.35 : 1.1;
-        this.createLightningArc(ox, oy, end.gx + 0.5, end.gy + 0.5, primaryColor, true, widthMain, isBlack);
-        if (tier >= 9) {
-          this.createLightningArc(ox, oy, end.gx + 0.5, end.gy + 0.5, secondaryColor, tier >= 14, 0.85, isBlack);
-        }
-        if (tier === 14 || tier >= 17) {
-          this.createLightningArc(ox, oy, end.gx + 0.5, end.gy + 0.5, primaryColor, true, 1.05, isBlack);
-        }
+        const widthMain = isRedElectro ? 1.45 : tier >= 15 ? 1.38 : 1.15;
+        this.createLightningArc(ox, oy, end.gx + 0.5, end.gy + 0.5, primaryColor, tier >= 11, widthMain, false);
+        this.createLightningArc(ox, oy, end.gx + 0.5, end.gy + 0.5, secondaryColor, tier >= 13, 0.88, false);
       }
     }
 
-    // 2. Коронные разряды строго внутри эпицентра
-    const coronaCount = isAstral ? 8 : tier === 19 ? 7 : tier === 14 ? 6 : tier >= 15 ? 5 : 4;
+    const coronaCount = isAstral ? 7 : isBlack ? 6 : tier >= 14 ? 5 : 4;
     for (let i = 0; i < coronaCount; i++) {
       const ang = (i / coronaCount) * Math.PI * 2 + Math.random() * 0.45;
-      const dist = 0.28 + Math.random() * (tier >= 19 ? 0.34 : 0.22);
+      const dist = 0.28 + Math.random() * (tier >= 19 ? 0.34 : 0.24);
       if (isAstral) {
-        this.createAstralBraidedArc(ox, oy, ox + Math.cos(ang) * dist, oy + Math.sin(ang) * dist, 0.88);
+        this.createAstralBraidedArc(ox, oy, ox + Math.cos(ang) * dist, oy + Math.sin(ang) * dist, 0.9);
+      } else if (isBlack) {
+        this.createLightningArc(
+          ox,
+          oy,
+          ox + Math.cos(ang) * dist,
+          oy + Math.sin(ang) * dist,
+          '#05030A',
+          true,
+          0.95,
+          true
+        );
       } else {
         this.createLightningArc(
           ox,
@@ -4029,78 +4293,34 @@ export class BombergirlEngine {
           ox + Math.cos(ang) * dist,
           oy + Math.sin(ang) * dist,
           i % 2 === 0 ? primaryColor : secondaryColor,
-          tier === 19 || tier === 14,
-          tier === 19 ? 0.95 : 0.72,
-          isBlack
+          tier >= 11,
+          isRedElectro ? 1.05 : 0.78,
+          false
         );
       }
     }
 
-    // 3. Цепные разряды на врагов рядом со взрывом (оглушают врагов, никогда не бьют Бомбергёрл)
+    // Цепные разряды на врагов (Ур. 10+ пробивает 1 колонну; Ур. 16+ дальность 3.2 кл.)
     const stunnedSet = new Set<number>();
-    const chainRadius = isAstral ? 3.5 : tier === 19 ? 3.3 : tier >= 14 ? 3.1 : tier >= 11 ? 3.0 : 2.55;
-    for (const cell of this.blasts) {
-      if (Math.hypot(cell.gx - originGx, cell.gy - originGy) > 6) continue;
-
-      for (const enemy of this.enemies) {
-        if (stunnedSet.has(enemy.id)) continue;
-        const dist = Math.hypot(enemy.x - (cell.gx + 0.5), enemy.y - (cell.gy + 0.5));
-        if (dist <= chainRadius && dist > 0.35) {
-          stunnedSet.add(enemy.id);
-          if (isAstral) {
-            this.createAstralBraidedArc(cell.gx + 0.5, cell.gy + 0.5, enemy.x, enemy.y, 1.35);
-          } else {
-            this.createLightningArc(
-              cell.gx + 0.5,
-              cell.gy + 0.5,
-              enemy.x,
-              enemy.y,
-              primaryColor,
-              true,
-              tier === 19 ? 1.45 : 1.25,
-              isBlack
-            );
-          }
-
-          for (let k = 0; k < 8; k++) {
-            const a = Math.random() * Math.PI * 2;
-            const sparkCol = isAstral
-              ? k % 3 === 0
-                ? '#FFFFFF'
-                : k % 3 === 1
-                ? '#7DD3FC'
-                : '#C084FC'
-              : isBlack
-              ? k % 2 === 0
-                ? '#05020C'
-                : '#C084FC'
-              : k % 2 === 0
-              ? '#FFFFFF'
-              : primaryColor;
-            this.particles.push({
-              x: enemy.x,
-              y: enemy.y,
-              z: 0.3,
-              vx: Math.cos(a) * (1.6 + Math.random() * 2.2),
-              vy: Math.sin(a) * (1.6 + Math.random() * 2.2),
-              vz: 1.4 + Math.random() * 1.8,
-              size: 2.2 + Math.random() * 2,
-              color: sparkCol,
-              alpha: 1,
-              life: 0.35,
-              maxLife: 0.35,
-              gravity: true,
-            });
-          }
-
-          if (enemy.stunTimer <= 0.25) {
-            enemy.stunTimer = isAstral ? 4.0 : tier === 19 ? 3.6 : tier >= 14 ? 3.2 : 2.6;
-            enemy.hitFlash = 0.35;
-            const stunPts = isAstral ? 85 : tier === 19 ? 65 : 45;
-            this.score += stunPts;
-            const label = isAstral ? `✨ ASTRAL +${stunPts}` : isBlack ? `⚡ VOID +${stunPts}` : `⚡ STUN +${stunPts}`;
-            this.spawnFloatingText(enemy.x, enemy.y - 0.4, label, primaryColor);
-          }
+    const chainRadius = isAstral ? 3.5 : isBlack ? 3.4 : tier >= 16 ? 3.2 : tier >= 11 ? 2.8 : 2.5;
+    for (const enemy of this.enemies) {
+      if (stunnedSet.has(enemy.id)) continue;
+      const dist = Math.hypot(enemy.x - ox, enemy.y - oy);
+      if (dist <= chainRadius && dist > 0.35) {
+        stunnedSet.add(enemy.id);
+        if (isAstral) {
+          this.createAstralBraidedArc(ox, oy, enemy.x, enemy.y, 1.38);
+        } else if (isBlack) {
+          this.createLightningArc(ox, oy, enemy.x, enemy.y, '#05030A', true, 1.45, true);
+        } else {
+          this.createLightningArc(ox, oy, enemy.x, enemy.y, primaryColor, tier >= 11, isRedElectro ? 1.45 : 1.22, false);
+        }
+        if (enemy.stunTimer <= 0.25) {
+          enemy.stunTimer = isAstral ? 3.5 : isBlack ? 3.2 : tier >= 16 ? 2.8 : tier >= 11 ? 2.6 : 2.1;
+          enemy.hitFlash = 0.35;
+          const stunPts = isAstral ? 90 : isBlack ? 75 : tier >= 14 ? 60 : 45;
+          this.score += stunPts;
+          this.spawnFloatingText(enemy.x, enemy.y - 0.4, `⚡ +${stunPts}`, isBlack ? '#C084FC' : primaryColor);
         }
       }
     }
@@ -4248,40 +4468,36 @@ export class BombergirlEngine {
   ): void {
     const biome = this.getCurrentBiome();
     const shapes: Array<'TRI' | 'QUAD' | 'POLY'> = ['TRI', 'QUAD', 'POLY'];
-    const isBlackTier = blastTier === 19;
+    const isVoidTier = blastTier === 19;
     const isAstralTier = blastTier === 20;
-    const isTopTier = isBlackTier || isAstralTier;
 
     for (let i = 0; i < count; i++) {
       const baseAngle = (i / count) * Math.PI * 2 + (Math.random() - 0.5) * 0.4;
-      const spd = isTopTier
-        ? 1.35 + Math.random() * 1.25
-        : fromRam
-        ? 1.2 + Math.random() * 1.15
-        : 1.1 + Math.random() * 1.1;
-      const maxLife = isTopTier ? 0.46 + Math.random() * 0.18 : 0.38 + Math.random() * 0.16;
+      const spd =
+        isAstralTier || isVoidTier
+          ? 1.35 + Math.random() * 1.25
+          : fromRam
+          ? 1.2 + Math.random() * 1.15
+          : 1.1 + Math.random() * 1.1;
+      const maxLife = isAstralTier || isVoidTier ? 0.46 + Math.random() * 0.18 : 0.38 + Math.random() * 0.16;
 
-      const shardColor = isBlackTier && i % 2 === 0
-        ? '#11071F'
+      const shardColor = isVoidTier
+        ? '#05030A'
         : isAstralTier && i % 2 === 0
         ? '#1E1B4B'
         : i % 2 === 0
         ? biome.crateTop
         : biome.crateFront;
-
-      const trimColor = isAstralTier
+      const trimColor = isVoidTier
+        ? '#C084FC'
+        : isAstralTier
         ? i % 2 === 0
           ? '#7DD3FC'
           : '#C084FC'
-        : isBlackTier
-        ? i % 2 === 0
-          ? '#C084FC'
-          : '#F3E8FF'
         : fromRam
         ? '#FB923C'
         : biome.crateCore;
-
-      const edgeGlow = isAstralTier ? '#7DD3FC' : isBlackTier ? '#A855F7' : fromRam ? '#F97316' : biome.crateCore;
+      const edgeGlow = isVoidTier ? '#A855F7' : isAstralTier ? '#7DD3FC' : fromRam ? '#F97316' : biome.crateCore;
 
       this.debrisShards.push({
         x: gx + 0.5 + (Math.random() - 0.5) * 0.26,
@@ -4289,27 +4505,29 @@ export class BombergirlEngine {
         z: 0.2 + Math.random() * 0.14,
         vx: Math.cos(baseAngle) * spd,
         vy: Math.sin(baseAngle) * spd,
-        vz: isTopTier ? 1.85 + Math.random() * 1.05 : 1.55 + Math.random() * 0.9,
+        vz: isAstralTier || isVoidTier ? 1.85 + Math.random() * 1.05 : 1.55 + Math.random() * 0.9,
         rot: Math.random() * Math.PI * 2,
-        vrot: (Math.random() < 0.5 ? -1 : 1) * (isTopTier ? 7 + Math.random() * 6 : 5 + Math.random() * 5),
-        size: isTopTier ? 0.068 + Math.random() * 0.036 : 0.058 + Math.random() * 0.032,
+        vrot:
+          (Math.random() < 0.5 ? -1 : 1) *
+          (isAstralTier || isVoidTier ? 7 + Math.random() * 6 : 5 + Math.random() * 5),
+        size: isAstralTier || isVoidTier ? 0.068 + Math.random() * 0.036 : 0.058 + Math.random() * 0.032,
         color: shardColor,
         trimColor,
         edgeGlow,
         life: maxLife,
         maxLife,
         shape: shapes[i % shapes.length],
-        isVoidShard: isBlackTier,
+        isVoidShard: isVoidTier,
       });
     }
 
-    if (isTopTier) {
+    if (isAstralTier || isVoidTier) {
       this.shockwaves.push({
         x: gx + 0.5,
         y: gy + 0.5,
         radius: 0.12,
         maxRadius: 0.95,
-        color: isAstralTier ? '#7DD3FC' : '#C084FC',
+        color: isVoidTier ? '#A855F7' : '#7DD3FC',
         life: 0.28,
         maxLife: 0.28,
       });
@@ -4317,13 +4535,22 @@ export class BombergirlEngine {
   }
 
   /**
-   * Разрушение мягкого ящика, начисление очков/энергии эволюции, Золотого Сундука и бонусов
+   * Разрушение мягкого ящика (с поддержкой бронированных блоков, Золотого Сундука и защитой лута от мгновенного сгорания)
    */
   private destroyCrate(gx: number, gy: number, blastTier: WeaponTier | 0 = 0, fromRam: boolean = false): void {
     if (this.grid[gy][gx] !== TileType.CRATE_SOFT) return;
-    this.grid[gy][gx] = TileType.EMPTY;
 
     const key = `${gx},${gy}`;
+    if (this.armoredCrates.has(key)) {
+      this.armoredCrates.delete(key);
+      this.shakeIntensity = Math.max(this.shakeIntensity, 7);
+      this.crateHits.set(key, { hits: 1, shakeTimer: 0.25, lastHitDirX: 0, lastHitDirY: 0 });
+      this.spawnCrateDebrisShards(gx, gy, 4, blastTier, fromRam);
+      this.spawnFloatingText(gx + 0.5, gy - 0.1, '🛡 CRACK!', '#94A3B8');
+      return;
+    }
+
+    this.grid[gy][gx] = TileType.EMPTY;
     this.crateHits.delete(key);
 
     const isGolden = this.goldenCratePos !== null && this.goldenCratePos.gx === gx && this.goldenCratePos.gy === gy;
@@ -4335,8 +4562,7 @@ export class BombergirlEngine {
     const isTopTier = blastTier >= 19;
     this.crateAnims.push({ gx, gy, progress: 0, isUltimate: isTopTier || isGolden });
 
-    // Ур. 2+ (Янтарный Импульс): +25% очков за блоки
-    const baseScore = isGolden ? 150 : isTopTier ? 65 : 30;
+    const baseScore = isGolden ? 150 : isTopTier ? 60 : 30;
     const scoreBonus = effectiveTier >= 2 ? Math.round(baseScore * 1.25) : baseScore;
     this.score += scoreBonus;
 
@@ -4361,10 +4587,10 @@ export class BombergirlEngine {
 
     this.advanceMission('CRATES', 1);
 
-    // Сбалансированный редкий дроп — каждый выпавший предмет по-настоящему ценен!
-    const diffLootMult = this.getDifficultyTuning().lootDropMult;
-    const alchemistBoost = this.collectedRelics.includes('CRATE_ALCHEMIST') ? 0.12 : 0;
-    const lootChance = ((effectiveTier >= 5 ? 0.11 : 0.06) + alchemistBoost) * diffLootMult;
+    const tuning = this.getDifficultyTuning();
+    const alchemistBoost = this.hasRelic('CRATE_ALCHEMIST') ? 0.12 : 0;
+    const burnGrace = tuning.lootBurnGrace + (this.hasRelic('CRATE_ALCHEMIST') ? 0.6 : 0);
+    const lootChance = ((effectiveTier >= 9 ? 0.11 : 0.06) + alchemistBoost) * tuning.lootDropMult;
     const hiddenType = this.hiddenPowerUps.get(key);
     let droppedPowerUp = false;
     if (hiddenType) {
@@ -4377,36 +4603,37 @@ export class BombergirlEngine {
         y: gy + 0.5,
         type: hiddenType,
         bobPhase: Math.random() * Math.PI * 2,
+        burnProtectionTimer: burnGrace,
       });
       droppedPowerUp = true;
     } else if (isGolden || Math.random() < lootChance) {
+      const goldenDropType: PowerUpType = this.pickRandomPowerUp();
       this.powerUps.push({
         id: this.nextEntityId++,
         gx,
         gy,
         x: gx + 0.5,
         y: gy + 0.5,
-        type: this.pickRandomPowerUp(),
+        type: goldenDropType,
         bobPhase: Math.random() * Math.PI * 2,
+        burnProtectionTimer: burnGrace,
       });
       droppedPowerUp = true;
     }
 
-    const orbChance = Math.min(0.45, (0.16 + alchemistBoost) * diffLootMult);
+    const orbChance = Math.min(0.42, (0.15 + alchemistBoost) * tuning.lootDropMult);
     if (!droppedPowerUp && Math.random() < orbChance && !(gx === this.portalPos.gx && gy === this.portalPos.gy)) {
       this.spawnEnergyOrb(gx, gy, TIER_STYLES[effectiveTier].accent);
     }
 
-    // Компактные аккуратные 2.5D-осколки при разрушении
     if (isTopTier) {
-      this.spawnCrateDebrisShards(gx, gy, 9, blastTier, false);
+      this.spawnCrateDebrisShards(gx, gy, 8, blastTier, false);
     } else if (fromRam) {
       this.spawnCrateDebrisShards(gx, gy, 6, blastTier, true);
-    } else if (blastTier >= 15 || isGolden) {
-      this.spawnCrateDebrisShards(gx, gy, 6, blastTier, false);
+    } else if (blastTier >= 14 || isGolden) {
+      this.spawnCrateDebrisShards(gx, gy, 5, blastTier, false);
     }
 
-    // Мелкие искры и пыль
     const biome = this.getCurrentBiome();
     const sparkCount = isGolden ? 16 : isTopTier ? 12 : 8;
     for (let i = 0; i < sparkCount; i++) {
@@ -4421,8 +4648,8 @@ export class BombergirlEngine {
           ? '#7DD3FC'
           : '#C084FC'
         : blastTier === 19
-        ? i % 3 === 0
-          ? '#05020C'
+        ? i % 2 === 0
+          ? '#05030A'
           : '#C084FC'
         : i % 3 === 0
         ? biome.crateCore
@@ -4462,11 +4689,15 @@ export class BombergirlEngine {
 
       m.progress += dt / m.duration;
       if (m.progress >= 1) {
-        // Взрыв орбитальной микро-бомбы (минимум Ур. 9 Стихия Молнии)
         const virtualBomb: BombEntity = {
           id: m.id,
           gx: m.targetGx,
           gy: m.targetGy,
+          x: m.targetGx + 0.5,
+          y: m.targetGy + 0.5,
+          slideVx: 0,
+          slideVy: 0,
+          chainDepth: 0,
           timer: 0,
           maxTime: 1,
           range: Math.max(2, this.player.blastRange),
@@ -4493,7 +4724,68 @@ export class BombergirlEngine {
     }
     this.blasts = active;
 
-    // Проверяем поражение врагов и многожизненных БОССОВ в клетках взрыва
+    const tuning = this.getDifficultyTuning();
+
+    // Риск-награда: незащищённый лут сгорает в активном взрыве!
+    if (this.blasts.length > 0) {
+      const keptPowerUps: PowerUpItem[] = [];
+      for (const item of this.powerUps) {
+        if (item.burnProtectionTimer <= 0 && this.blasts.some((b) => b.gx === item.gx && b.gy === item.gy)) {
+          AudioEngine.playLootBurn();
+          this.spawnFloatingText(item.x, item.y - 0.35, I18N[this.lang].lootBurnedToast, '#FB7185');
+          for (let k = 0; k < 8; k++) {
+            const a = Math.random() * Math.PI * 2;
+            this.particles.push({
+              x: item.x,
+              y: item.y,
+              z: 0.25,
+              vx: Math.cos(a) * 2.1,
+              vy: Math.sin(a) * 2.1,
+              vz: 1.6,
+              size: 2.5,
+              color: k % 2 === 0 ? '#FB7185' : '#475569',
+              alpha: 1,
+              life: 0.32,
+              maxLife: 0.32,
+              gravity: true,
+            });
+          }
+        } else {
+          keptPowerUps.push(item);
+        }
+      }
+      this.powerUps = keptPowerUps;
+
+      const keptOrbs: EnergyOrb[] = [];
+      for (const orb of this.energyOrbs) {
+        if (orb.burnProtectionTimer <= 0 && this.blasts.some((b) => b.gx === orb.gx && b.gy === orb.gy)) {
+          AudioEngine.playLootBurn();
+          this.spawnFloatingText(orb.x, orb.y - 0.35, I18N[this.lang].lootBurnedToast, '#FB7185');
+          for (let k = 0; k < 6; k++) {
+            const a = Math.random() * Math.PI * 2;
+            this.particles.push({
+              x: orb.x,
+              y: orb.y,
+              z: 0.22,
+              vx: Math.cos(a) * 1.8,
+              vy: Math.sin(a) * 1.8,
+              vz: 1.4,
+              size: 2.2,
+              color: k % 2 === 0 ? '#FB7185' : '#64748B',
+              alpha: 1,
+              life: 0.28,
+              maxLife: 0.28,
+              gravity: true,
+            });
+          }
+        } else {
+          keptOrbs.push(orb);
+        }
+      }
+      this.energyOrbs = keptOrbs;
+    }
+
+    // Поражение врагов и БОССОВ (со срывом телеграфа Counter-Stagger и телеграфом контр-атак)
     const survivingEnemies: EnemyEntity[] = [];
     for (const enemy of this.enemies) {
       const egx = Math.floor(enemy.x);
@@ -4503,26 +4795,33 @@ export class BombergirlEngine {
       if (hitBlast) {
         if (enemy.isBoss) {
           if ((enemy.hitInvulnTimer ?? 0) <= 0) {
-            const titanBonus = this.collectedRelics.includes('TITAN_HUNTER') ? 1 : 0;
-            const baseBossDmg = hitBlast.isApocalypseBlast
-              ? 5
-              : hitBlast.isTsarBlast
-              ? 3
-              : hitBlast.tier >= 19
-              ? 2
-              : 1;
-            const dmg = baseBossDmg + titanBonus;
+            const titanBonus = this.hasRelic('TITAN_HUNTER') ? 1 : 0;
+            const wasTelegraphing = enemy.aiState === 'TELEGRAPH';
+            const staggerBonus = wasTelegraphing ? 1 : 0;
+            const baseBossDmg = hitBlast.tier >= 18 ? 2 : 1;
+            const dmg = baseBossDmg + titanBonus + staggerBonus;
             enemy.hp = Math.max(0, (enemy.hp ?? 1) - dmg);
             enemy.hitInvulnTimer = 0.85;
             enemy.hitFlash = 0.38;
             this.shakeIntensity = Math.max(this.shakeIntensity, 12);
+
+            if (wasTelegraphing) {
+              enemy.aiState = 'STAGGERED';
+              enemy.telegraphTimer = 0;
+              enemy.telegraphCells = [];
+              enemy.stunTimer = 2.6;
+              this.hitstopTimer = Math.max(this.hitstopTimer, 0.045);
+              AudioEngine.playStaggerBreak();
+              this.spawnEnergyCrystalBurst(egx, egy, 1, '#FDE047');
+              this.spawnFloatingText(enemy.x, enemy.y - 0.85, I18N[this.lang].staggerBreakToast, '#FDE047');
+            }
 
             if (enemy.hp <= 0) {
               this.onEnemyDestroyed(enemy, hitBlast.tier);
             } else {
               AudioEngine.playBossHit();
               this.score += 120 * dmg;
-              if (Math.random() < 0.5) {
+              if (!wasTelegraphing && Math.random() < 0.45) {
                 this.spawnEnergyCrystalBurst(egx, egy, 1, '#FB7185');
               }
               this.spawnFloatingText(
@@ -4540,6 +4839,48 @@ export class BombergirlEngine {
                 life: 0.35,
                 maxLife: 0.35,
               });
+
+              // Телеграфируемая контр-атака Босса (на Бывалом и Кошмаре, + Фаза 2 при <= 50% HP на Кошмаре!)
+              const lowHpHardPhase2 =
+                this.difficulty === 'HARD' &&
+                !enemy.bossPhase2Triggered &&
+                enemy.hp <= Math.ceil((enemy.maxHp ?? 4) * 0.5);
+              if (
+                !wasTelegraphing &&
+                tuning.aiCoordinationLevel >= 1 &&
+                ((enemy.telegraphCooldown ?? 0) <= 0 || lowHpHardPhase2)
+              ) {
+                if (lowHpHardPhase2) {
+                  enemy.bossPhase2Triggered = true;
+                  enemy.baseSpeed *= 1.15;
+                }
+                const cells: Array<{ gx: number; gy: number }> = [];
+                const dirs = [
+                  { dx: 1, dy: 0 },
+                  { dx: -1, dy: 0 },
+                  { dx: 0, dy: 1 },
+                  { dx: 0, dy: -1 },
+                ];
+                for (const d of dirs) {
+                  for (let s = 1; s <= 3; s++) {
+                    const cx = egx + d.dx * s;
+                    const cy = egy + d.dy * s;
+                    if (cx < 1 || cx >= this.cols - 1 || cy < 1 || cy >= this.rows - 1) break;
+                    if (this.grid[cy][cx] === TileType.WALL_SOLID) break;
+                    cells.push({ gx: cx, gy: cy });
+                  }
+                }
+                if (cells.length > 0) {
+                  enemy.aiState = 'TELEGRAPH';
+                  enemy.telegraphTimer = tuning.bossTelegraphDur;
+                  enemy.telegraphMax = tuning.bossTelegraphDur;
+                  enemy.telegraphCells = cells;
+                  enemy.telegraphCooldown = 4.5;
+                  AudioEngine.playTelegraphWarn();
+                  this.spawnFloatingText(enemy.x, enemy.y - 0.85, I18N[this.lang].bossCounterToast, '#F43F5E');
+                }
+              }
+
               this.emitHud(true);
               survivingEnemies.push(enemy);
             }
@@ -4555,7 +4896,6 @@ export class BombergirlEngine {
     }
     this.enemies = survivingEnemies;
 
-    // Если все враги (включая босса и уродцев) уничтожены — открываем светящийся квантовый портал!
     if (this.enemies.length === 0 && !this.portalOpen) {
       this.portalOpen = true;
       this.portalRevealed = true;
@@ -4572,12 +4912,10 @@ export class BombergirlEngine {
       this.emitHud(true);
     }
 
-    // Честный внутренний хитбокс 0.38 гарантирует, что за углом не зацепит (Штормовой Апокалипсис НИКОГДА не ранит игрока!)
     if (this.player.alive && this.player.invincibleTimer <= 0) {
       const hitByBlast = this.blasts.some(
         (b) =>
           !b.harmlessToPlayer &&
-          !b.isApocalypseBlast &&
           b.timer > 0.12 &&
           Math.abs(this.player.x - (b.gx + 0.5)) < 0.38 &&
           Math.abs(this.player.y - (b.gy + 0.5)) < 0.38
@@ -4591,12 +4929,19 @@ export class BombergirlEngine {
   private onEnemyDestroyed(enemy: EnemyEntity, tier: WeaponTier): void {
     const egx = Math.floor(enemy.x);
     const egy = Math.floor(enemy.y);
+    const tuning = this.getDifficultyTuning();
+    const burnGrace = tuning.lootBurnGrace + (this.hasRelic('CRATE_ALCHEMIST') ? 0.6 : 0);
+
+    // Ур. 7+: убийство врага сбрасывает 35% отката Квантового Рывка
+    if (tier >= 7 && this.player.dashCooldown > 0) {
+      this.player.dashCooldown = Math.max(0, this.player.dashCooldown * 0.65);
+    }
 
     if (enemy.isBoss) {
-      // ЭПИЧНАЯ ПОБЕДА НАД БОССОМ!
       AudioEngine.playBossDefeated();
+      this.hitstopTimer = Math.max(this.hitstopTimer, 0.065);
       this.shakeIntensity = 20;
-      const bossScore = Math.round(1000 * this.stage * this.getDifficultyTuning().scoreMult);
+      const bossScore = Math.round(1000 * this.stage * tuning.scoreMult);
       this.score += bossScore;
 
       if (this.score > this.bestScore) {
@@ -4607,7 +4952,6 @@ export class BombergirlEngine {
       this.spawnFloatingText(enemy.x, enemy.y - 0.65, I18N[this.lang].bossDefeated, '#FDE047');
       this.spawnFloatingText(enemy.x, enemy.y - 0.25, `+${bossScore}`, '#34D399');
 
-      // Гарантированный бонус + россыпь из 5 золотых Кристаллов Энергии с поверженного босса!
       if (!(egx === this.portalPos.gx && egy === this.portalPos.gy)) {
         this.powerUps.push({
           id: this.nextEntityId++,
@@ -4617,6 +4961,7 @@ export class BombergirlEngine {
           y: egy + 0.5,
           type: this.pickRandomPowerUp(),
           bobPhase: 0,
+          burnProtectionTimer: burnGrace,
         });
       }
       this.spawnEnergyCrystalBurst(egx, egy, 2, '#FDE047');
@@ -4663,6 +5008,7 @@ export class BombergirlEngine {
     }
 
     AudioEngine.playEnemyEliminated();
+    this.hitstopTimer = Math.max(this.hitstopTimer, 0.025);
     const basePts =
       enemy.type === 'MINION'
         ? 95
@@ -4673,18 +5019,21 @@ export class BombergirlEngine {
         : enemy.type === 'SPRINTER'
         ? 180
         : 140;
-    // Ур. 17 Радужная Призма даёт 2.8x, Ур. 20 Астральный Шторм даёт 3.5x!
-    const tierMult = tier === 20 ? 3.5 : tier >= 17 ? 2.8 : 1 + (tier - 1) * 0.11;
-    const titanMinionMult = enemy.type === 'MINION' && this.collectedRelics.includes('TITAN_HUNTER') ? 1.4 : 1.0;
-    const earned = Math.floor(basePts * tierMult * titanMinionMult * this.getDifficultyTuning().scoreMult);
+    const tierMult = tier >= 19 ? 2.8 : tier >= 14 ? 2.1 : 1 + (tier - 1) * 0.07;
+    const titanMinionMult = enemy.type === 'MINION' && this.hasRelic('TITAN_HUNTER') ? 1.4 : 1.0;
+    const earned = Math.floor(basePts * tierMult * titanMinionMult * tuning.scoreMult);
 
     this.score += earned;
     const hasSiphon = this.hasRelic('ENERGY_SIPHON');
     if (hasSiphon) {
       this.player.speedBoostTimer = Math.max(this.player.speedBoostTimer, 1.8);
+      this.addComboPoints(15);
+      if (this.player.overdriveTimer > 0) {
+        this.player.overdriveTimer += 2.0;
+      }
     }
 
-    const enemyDropMult = this.getDifficultyTuning().lootDropMult;
+    const enemyDropMult = tuning.lootDropMult;
     if (
       enemy.type !== 'MINION' &&
       Math.random() < 0.14 * enemyDropMult &&
@@ -4699,17 +5048,13 @@ export class BombergirlEngine {
         y: egy + 0.5,
         type: this.pickRandomPowerUp(),
         bobPhase: 0,
+        burnProtectionTimer: burnGrace,
       });
     } else if (
       !(egx === this.portalPos.gx && egy === this.portalPos.gy) &&
-      ((enemy.type !== 'MINION' && Math.random() < 0.55 * enemyDropMult) || (enemy.type === 'MINION' && hasSiphon && Math.random() < 0.3))
+      ((enemy.type !== 'MINION' && Math.random() < 0.52 * enemyDropMult) || (enemy.type === 'MINION' && hasSiphon && Math.random() < 0.3))
     ) {
-      this.spawnEnergyCrystalBurst(
-        egx,
-        egy,
-        1,
-        enemy.minionColor || TIER_STYLES[tier].accent
-      );
+      this.spawnEnergyCrystalBurst(egx, egy, 1, enemy.minionColor || TIER_STYLES[tier].accent);
     }
 
     if (this.score > this.bestScore) {
@@ -4761,7 +5106,6 @@ export class BombergirlEngine {
       maxLife: 0.45,
     });
 
-    // Защита от переполнения арены при очень долгом бое (но всегда выпускает до 3 уродцев)
     const maxTotalEnemies = 18;
     const allowed = Math.max(0, Math.min(3, maxTotalEnemies - this.enemies.length));
     if (allowed <= 0) return;
@@ -4811,11 +5155,12 @@ export class BombergirlEngine {
         dirX: initDir.x,
         dirY: initDir.y,
         baseSpeed: 1.65 + variantIdx * 0.14,
-        stunTimer: 0.25, // Крошечная пауза появления 0.25с для честности
+        stunTimer: 0.25,
         dashTimer: 0,
         dashCooldown: 5.0,
         animPhase: Math.random() * Math.PI * 2,
         hitFlash: 0.22,
+        aiState: 'PATROL',
         minionColor: mColor,
         minionVariantIndex: variantIdx,
       });
@@ -4842,13 +5187,13 @@ export class BombergirlEngine {
   }
 
   /**
-   * 3. ИИ врагов, БОССОВ (с призывом 3 уродцев каждые 30 сек) и бегающих уродцев
+   * 3. ИИ врагов, БОССОВ (контр-атаки и призыв) и координация по уровням сложности
    */
   private updateEnemies(dt: number): void {
     const isEnraged = this.overload.isEnraged;
-    const rageSpeedMult = isEnraged ? 1.25 : 1.0;
+    const rageSpeedMult = isEnraged ? 1.2 : 1.0;
+    const tuning = this.getDifficultyTuning();
 
-    // Снимок списка, чтобы призыв новых уродцев безопасно добавлялся в this.enemies
     const currentEnemies = [...this.enemies];
     for (const enemy of currentEnemies) {
       enemy.animPhase += dt * (enemy.type === 'MINION' ? 12.5 : isEnraged ? 8.5 : 5.5);
@@ -4858,8 +5203,10 @@ export class BombergirlEngine {
       if (enemy.hitInvulnTimer && enemy.hitInvulnTimer > 0) {
         enemy.hitInvulnTimer = Math.max(0, enemy.hitInvulnTimer - dt);
       }
+      if ((enemy.telegraphCooldown ?? 0) > 0) {
+        enemy.telegraphCooldown = Math.max(0, (enemy.telegraphCooldown ?? 0) - dt);
+      }
 
-      // Таймер призыва 3 бегающих уродцев раз в 30 секунд для БОССА!
       if (enemy.isBoss && enemy.summonTimer !== undefined) {
         enemy.summonTimer -= dt;
         if (enemy.summonTimer <= 0) {
@@ -4868,13 +5215,33 @@ export class BombergirlEngine {
         }
       }
 
-      // Если враг парализован Стихией Молнии
       if (enemy.stunTimer > 0) {
-        enemy.stunTimer -= dt;
+        const cryoRecovery = this.activeModifiers.includes('CRYO_FLOOR') ? 1.25 : 1.0;
+        enemy.stunTimer -= dt * cryoRecovery;
+        if (enemy.stunTimer <= 0 && enemy.aiState === 'STAGGERED') {
+          enemy.aiState = 'PATROL';
+        }
         continue;
       }
 
-      // Таймер рывка в режиме Ярости (только с 4-го этапа и выше)
+      // Телеграфируемая контр-атака Босса (подготовка -> импульс по отмеченным клеткам!)
+      if (enemy.aiState === 'TELEGRAPH') {
+        enemy.telegraphTimer = (enemy.telegraphTimer ?? 0) - dt;
+        if ((enemy.telegraphTimer ?? 0) <= 0) {
+          const cells = enemy.telegraphCells ?? [];
+          const strikeTier = Math.max(4, this.overload.tier) as WeaponTier;
+          for (const c of cells) {
+            this.spawnBlastCell(c.gx, c.gy, strikeTier, false, false);
+          }
+          AudioEngine.playExplosion(strikeTier);
+          this.shakeIntensity = Math.max(this.shakeIntensity, 10);
+          enemy.aiState = 'PATROL';
+          enemy.telegraphCells = [];
+          enemy.telegraphTimer = 0;
+        }
+        continue;
+      }
+
       if (isEnraged && this.stage >= 4 && enemy.type !== 'MINION') {
         if (enemy.dashTimer > 0) {
           enemy.dashTimer -= dt;
@@ -4905,15 +5272,12 @@ export class BombergirlEngine {
         enemy.x += enemy.dirX * step;
         enemy.y += enemy.dirY * step;
       } else {
-        // Выравниваем перпендикулярную ось строго по центру коридора
         if (enemy.dirX !== 0) enemy.y = centerY;
         if (enemy.dirY !== 0) enemy.x = centerX;
 
-        // Подписанное расстояние до центра текущей клетки вдоль направления движения
         const toCenter = (centerX - enemy.x) * enemy.dirX + (centerY - enemy.y) * enemy.dirY;
 
         if (toCenter >= 0 && toCenter <= step) {
-          // Враг проходит центр клетки — выбираем направление на перекрёстке и дошагиваем остаток
           enemy.x = centerX;
           enemy.y = centerY;
           const remaining = step - toCenter;
@@ -4921,7 +5285,6 @@ export class BombergirlEngine {
           enemy.x += enemy.dirX * remaining;
           enemy.y += enemy.dirY * remaining;
         } else if (toCenter < 0) {
-          // Враг уже прошёл центр клетки и идёт в следующую — проверяем, не появилась ли впереди преграда (бомба)
           const nextGx = egx + enemy.dirX;
           const nextGy = egy + enemy.dirY;
           if (!this.canEnemyEnterTile(enemy, nextGx, nextGy)) {
@@ -4931,13 +5294,11 @@ export class BombergirlEngine {
           enemy.x += enemy.dirX * step;
           enemy.y += enemy.dirY * step;
         } else {
-          // Враг движется к центру клетки, в которую только что вошёл
           enemy.x += enemy.dirX * step;
           enemy.y += enemy.dirY * step;
         }
       }
 
-      // Проверяем столкновение с Бомбергёрл
       if (this.player.alive && this.player.invincibleTimer <= 0) {
         const hitRadius = enemy.isBoss ? 0.54 : enemy.type === 'MINION' ? 0.44 : 0.48;
         const distToPlayer = Math.hypot(enemy.x - this.player.x, enemy.y - this.player.y);
@@ -4952,9 +5313,7 @@ export class BombergirlEngine {
     if (gx < 1 || gx >= this.cols - 1 || gy < 1 || gy >= this.rows - 1) return false;
     const tile = this.grid[gy][gx];
     if (tile === TileType.WALL_SOLID || tile === TileType.BARREL_EXPLOSIVE) return false;
-    // Призрак (GHOST) свободно проходит сквозь разрушаемые ящики!
     if (tile === TileType.CRATE_SOFT && enemy.type !== 'GHOST') return false;
-    // Бомбы блокируют всех врагов
     if (this.bombs.some((b) => b.gx === gx && b.gy === gy)) return false;
     return true;
   }
@@ -5001,8 +5360,11 @@ export class BombergirlEngine {
       return;
     }
 
-    // 4. ПОДРЫВНИК-ТАКТИК (DODGER) и сильные БОССЫ (этап 6+): уклоняются от поставленных бомб
-    if (enemy.type === 'DODGER' || (enemy.isBoss && (enemy.bossVariantIndex ?? 0) >= 2)) {
+    const coord = this.getDifficultyTuning().aiCoordinationLevel;
+    const magnetBoost = this.activeModifiers.includes('MAGNET_SURGE') ? 0.2 : 0;
+
+    // Уклонение от бомб (на Бывалом и Кошмаре; на Новичке — только базовый Тактик)
+    if (coord >= 2 || (coord >= 1 && (enemy.type === 'DODGER' || enemy.isBoss)) || enemy.type === 'DODGER') {
       const safeDirs = validDirs.filter((d) => !this.isTileInBombDanger(egx + d.x, egy + d.y));
       if (safeDirs.length > 0 && this.isTileInBombDanger(egx, egy)) {
         const chosen = safeDirs[Math.floor(Math.random() * safeDirs.length)];
@@ -5012,19 +5374,32 @@ export class BombergirlEngine {
       }
     }
 
-    // БОССЫ, Спринтеры, Уродцы или режим Ярости: охотятся за Бомбергёрл
-    if (enemy.isBoss || enemy.type === 'SPRINTER' || enemy.type === 'MINION' || this.overload.isEnraged) {
-      const chaseChance = enemy.isBoss
-        ? Math.min(0.72, 0.35 + (enemy.bossVariantIndex ?? 0) * 0.08)
+    // Фланговая охота и преследование (сильно зависит от уровня сложности)
+    const shouldHunt =
+      coord >= 1 || enemy.isBoss || enemy.type === 'SPRINTER' || enemy.type === 'MINION' || this.overload.isEnraged;
+    if (shouldHunt) {
+      let chaseChance = enemy.isBoss
+        ? Math.min(0.75, 0.35 + (enemy.bossVariantIndex ?? 0) * 0.08 + coord * 0.1)
         : enemy.type === 'MINION'
-        ? 0.48
+        ? 0.45 + coord * 0.1
         : enemy.type === 'SPRINTER'
-        ? 0.42
-        : 0.25;
+        ? 0.38 + coord * 0.12
+        : coord >= 2
+        ? 0.45
+        : coord === 1
+        ? 0.28
+        : 0.12;
+      chaseChance = Math.min(0.85, chaseChance + magnetBoost);
+
       if (Math.random() < chaseChance) {
+        // На Кошмаре некоторые дроны метят чуть наперёд, перерезая угол отступления!
+        const leadX = coord >= 2 && enemy.id % 2 === 0 ? this.player.facingX * 1.4 : 0;
+        const leadY = coord >= 2 && enemy.id % 2 === 0 ? this.player.facingY * 1.4 : 0;
+        const targetX = this.player.x + leadX;
+        const targetY = this.player.y + leadY;
         validDirs.sort((a, b) => {
-          const distA = Math.hypot(egx + a.x + 0.5 - this.player.x, egy + a.y + 0.5 - this.player.y);
-          const distB = Math.hypot(egx + b.x + 0.5 - this.player.x, egy + b.y + 0.5 - this.player.y);
+          const distA = Math.hypot(egx + a.x + 0.5 - targetX, egy + a.y + 0.5 - targetY);
+          const distB = Math.hypot(egx + b.x + 0.5 - targetX, egy + b.y + 0.5 - targetY);
           return distA - distB;
         });
         enemy.dirX = validDirs[0].x;
@@ -5033,7 +5408,6 @@ export class BombergirlEngine {
       }
     }
 
-    // Избегаем мгновенного разворота назад, если есть другие пути
     const nonReverse = validDirs.filter((d) => !(d.x === -enemy.dirX && d.y === -enemy.dirY));
     const pool = nonReverse.length > 0 ? nonReverse : validDirs;
     const chosen = pool[Math.floor(Math.random() * pool.length)];
@@ -5048,7 +5422,6 @@ export class BombergirlEngine {
     if (!this.player.alive || this.player.invincibleTimer > 0) return;
 
     if (this.player.hasShield) {
-      // Энергощит спасает от 1 взрыва или касания врага!
       this.player.hasShield = false;
       this.player.invincibleTimer = 2.4;
       this.shakeIntensity = 10;
@@ -5068,7 +5441,6 @@ export class BombergirlEngine {
       return;
     }
 
-    // Поражение (Game Over)
     this.player.alive = false;
     this.shakeIntensity = 15;
     AudioEngine.playShieldBreakOrHit(true);
@@ -5080,20 +5452,53 @@ export class BombergirlEngine {
   }
 
   /**
-   * Подбор бонусов, стационарных Кристаллов Энергии и вход в открытый портал
+   * Подбор бонусов, Кристаллов Энергии (с синергией Clutch Harvest), телепортов и вход в открытый портал
    */
   private checkPowerUpsAndPortal(dt: number): void {
     for (const item of this.powerUps) {
       item.bobPhase += dt * 4.5;
+      if (item.burnProtectionTimer > 0) {
+        item.burnProtectionTimer = Math.max(0, item.burnProtectionTimer - dt);
+      }
     }
     for (const orb of this.energyOrbs) {
       orb.bobPhase += dt * 5.8;
+      if (orb.burnProtectionTimer > 0) {
+        orb.burnProtectionTimer = Math.max(0, orb.burnProtectionTimer - dt);
+      }
     }
 
     const pgx = Math.floor(this.player.x);
     const pgy = Math.floor(this.player.y);
 
-    // Бонусы спокойно лежат на своих клетках (без примагничивания)
+    // Квантовые Телепорт-платформы на арене
+    if (this.playerTeleCooldown <= 0) {
+      const pad = this.teleportPads.find(
+        (p) => p.cooldown <= 0 && Math.hypot(this.player.x - (p.gx + 0.5), this.player.y - (p.gy + 0.5)) < 0.42
+      );
+      if (pad) {
+        const pair = this.teleportPads.find((p) => p.gx === pad.pairGx && p.gy === pad.pairGy);
+        if (pair) {
+          this.player.x = pair.gx + 0.5;
+          this.player.y = pair.gy + 0.5;
+          pad.cooldown = 1.6;
+          pair.cooldown = 1.6;
+          this.playerTeleCooldown = 0.9;
+          AudioEngine.playTeleportWarp();
+          this.spawnFloatingText(pair.gx + 0.5, pair.gy - 0.35, I18N[this.lang].teleportToast, '#38BDF8');
+          this.shockwaves.push({
+            x: pair.gx + 0.5,
+            y: pair.gy + 0.5,
+            radius: 0.2,
+            maxRadius: 2.0,
+            color: '#38BDF8',
+            life: 0.36,
+            maxLife: 0.36,
+          });
+        }
+      }
+    }
+
     const remaining: PowerUpItem[] = [];
     for (const item of this.powerUps) {
       const dist = Math.hypot(this.player.x - item.x, this.player.y - item.y);
@@ -5105,17 +5510,27 @@ export class BombergirlEngine {
     }
     this.powerUps = remaining;
 
-    // Стационарные Кристаллы Энергии (+30⚡ или +40⚡ энергии эволюции с реликвией ENERGY_REACTOR)
-    const crystalEnergy = this.collectedRelics.includes('ENERGY_REACTOR') ? 40 : 30;
+    // Кристаллы Энергии (+30⚡ / +40⚡; синергия CLUTCH_HARVEST рядом с бомбой даёт ×2!)
+    const hasReactor = this.hasRelic('ENERGY_REACTOR');
+    const crystalEnergy = hasReactor ? 40 : 30;
+    const effectiveTier = this.getEffectiveWeaponTier();
     const remainingOrbs: EnergyOrb[] = [];
     for (const orb of this.energyOrbs) {
       const dist = Math.hypot(this.player.x - orb.x, this.player.y - orb.y);
       if (dist < 0.65 || (orb.gx === pgx && orb.gy === pgy)) {
         this.player.orbStreak = Math.min(8, this.player.orbStreak + 1);
-        this.score += 60;
-        this.addComboPoints(crystalEnergy);
+        const nearBomb = hasReactor && this.bombs.some((b) => Math.hypot(b.x - orb.x, b.y - orb.y) <= 2.2);
+        const gained = nearBomb ? crystalEnergy * 2 : crystalEnergy;
+        this.score += nearBomb ? 120 : 60;
+        this.addComboPoints(gained);
+        if (effectiveTier >= 6) {
+          this.player.catalystRangeBonus = 1;
+        }
         AudioEngine.playEnergyChime(this.player.orbStreak);
-        this.spawnFloatingText(orb.x, orb.y - 0.3, `+${crystalEnergy} ⚡`, orb.color);
+        if (nearBomb) {
+          this.spawnFloatingText(orb.x, orb.y - 0.5, I18N[this.lang].clutchHarvestToast, '#FDE047');
+        }
+        this.spawnFloatingText(orb.x, orb.y - 0.25, `+${gained} ⚡`, orb.color);
         this.emitHud(true);
       } else {
         remainingOrbs.push(orb);
@@ -5123,7 +5538,6 @@ export class BombergirlEngine {
     }
     this.energyOrbs = remainingOrbs;
 
-    // Проверка активации Алтаря Стихий на карте
     if (this.shrine && this.shrine.active) {
       this.shrine.animPhase += dt * 4.2;
       const distShrine = Math.hypot(
@@ -5168,7 +5582,6 @@ export class BombergirlEngine {
       }
     }
 
-    // Проверка входа в открытый светящийся портал
     if (this.portalOpen && this.stageTransitionTimer <= 0) {
       const distToPortal = Math.hypot(
         this.player.x - (this.portalPos.gx + 0.5),
@@ -5199,7 +5612,7 @@ export class BombergirlEngine {
 
     switch (item.type) {
       case 'BOMB':
-        this.player.maxBombs = Math.min(8, this.player.maxBombs + 1);
+        this.player.maxBombs = Math.min(6, this.player.maxBombs + 1);
         AudioEngine.playPowerup(false);
         this.spawnFloatingText(item.x, item.y - 0.3, strings.powerupBomb, '#FBBF24');
         break;
@@ -5229,7 +5642,7 @@ export class BombergirlEngine {
         }
         break;
       case 'SPEED':
-        this.player.speedLevel = Math.min(7, this.player.speedLevel + 1);
+        this.player.speedLevel = Math.min(6, this.player.speedLevel + 1);
         AudioEngine.playPowerup(false);
         this.spawnFloatingText(item.x, item.y - 0.3, strings.powerupSpeed, '#34D399');
         break;
@@ -5317,6 +5730,22 @@ export class BombergirlEngine {
           maxLife: 0.5,
         });
         this.spawnFloatingText(item.x, item.y - 0.3, strings.powerupPhaseWall, '#67E8F9');
+        break;
+      case 'BOMB_KICK':
+        this.player.hasBombKick = true;
+        AudioEngine.playPowerup(true);
+        this.trapNoticeText = strings.bombKickUnlockedToast;
+        this.trapNoticeTimer = 5.0;
+        this.shockwaves.push({
+          x: this.player.x,
+          y: this.player.y,
+          radius: 0.2,
+          maxRadius: 3.4,
+          color: '#FACC15',
+          life: 0.45,
+          maxLife: 0.45,
+        });
+        this.spawnFloatingText(item.x, item.y - 0.3, strings.powerupBombKick, '#FDE047');
         break;
     }
 
@@ -5430,6 +5859,23 @@ export class BombergirlEngine {
     return BIOMES[this.getBiomeIndex()];
   }
 
+  private getActiveSynergies(): SynergyId[] {
+    const list: SynergyId[] = [];
+    if (this.hasBombKickAbility() && this.hasRelic('CHAIN_DETONATOR')) {
+      list.push('KICK_CHAIN');
+    }
+    if (this.hasRelic('QUANTUM_TURBO') && (this.hasRelic('CRYO_CONDENSER') || this.getEffectiveWeaponTier() >= 3)) {
+      list.push('DASH_SHATTER');
+    }
+    if (this.player.hasRam && this.hasBombKickAbility()) {
+      list.push('RAM_LAUNCH');
+    }
+    if (this.hasRelic('ENERGY_REACTOR')) {
+      list.push('CLUTCH_HARVEST');
+    }
+    return list;
+  }
+
   private emitHud(force: boolean): void {
     if (!force && this.mode === 'TITLE') return;
     const activeBoss = this.enemies.find((e) => e.isBoss);
@@ -5460,6 +5906,9 @@ export class BombergirlEngine {
       speedLevel: this.player.speedLevel,
       hasShield: this.player.hasShield,
       hasRam: this.player.hasRam,
+      hasBombKick: this.hasBombKickAbility(),
+      catalystReady: this.player.catalystRangeBonus > 0,
+      overdriveLeft: Math.ceil(this.player.overdriveTimer),
       phaseWallLeft: Math.ceil(this.player.phaseWallTimer),
       lightningBoosterLeft: Math.ceil(this.player.lightningBoosterTimer),
       superchargeReady: this.player.superchargeReady,
@@ -5475,19 +5924,17 @@ export class BombergirlEngine {
         )
       ),
       mission: { ...this.mission },
+      blitzContract: this.blitzContract ? { ...this.blitzContract } : null,
+      activeModifiers: [...this.activeModifiers],
+      activeSynergies: this.getActiveSynergies(),
       collectedRelics: [...this.collectedRelics],
       draftChoices: [...this.draftChoices],
       draftRerollsLeft: this.draftRerollsLeft,
       bossTrophyAwarded: this.bossTrophyAwarded,
       stageMastery: this.stageMastery,
       nextStageCarryPerks: [...this.nextStageCarryPerks],
-      tsarBombProgress: this.player.bombsPlacedCount % 10,
-      apocalypseBombProgress: this.player.bombsPlacedCount % 50,
       rocketBombs: this.player.rocketBombs,
-      rapidBombStreak: this.player.rapidBombCount,
-      activeBanner: this.activeBanner
-        ? { kind: this.activeBanner.kind, text: this.activeBanner.text }
-        : null,
+      trapNotice: this.trapNoticeText,
     });
   }
 
@@ -5516,7 +5963,7 @@ export class BombergirlEngine {
       shakeY = (Math.random() - 0.5) * this.shakeIntensity;
     }
 
-    ctx.translate(this.offsetX + shakeX, this.offsetY + shakeY);
+    ctx.translate(this.offsetX + shakeX + this.recoilX, this.offsetY + shakeY + this.recoilY);
 
     const arenaW = this.cols * ts;
     const arenaH = this.rows * ts;
@@ -5541,6 +5988,12 @@ export class BombergirlEngine {
 
     // 2. Динамические вспышки света на полу (под бомбами, взрывами, бонусами и порталом)
     this.renderFloorLighting(ctx, ts);
+
+    // 2b. Телеграф-зоны врагов и боссов на полу (окно для контр-оглушения!)
+    this.renderEnemyTelegraphTiles(ctx, ts);
+
+    // 2c. Квантовые телепорт-платформы и нажимные энерго-плиты
+    this.renderTeleportPadsAndTraps(ctx, ts);
 
     // 3. Квантовый портал (если ящик над ним разрушен или все враги повержены)
     if (this.portalRevealed || this.portalOpen) {
@@ -5630,6 +6083,129 @@ export class BombergirlEngine {
     ctx.restore();
   }
 
+  private renderEnemyTelegraphTiles(ctx: CanvasRenderingContext2D, ts: number): void {
+    const pulse = 0.5 + 0.5 * Math.sin(this.globalTime * 24);
+    ctx.save();
+    for (const enemy of this.enemies) {
+      if (enemy.aiState !== 'TELEGRAPH' || !enemy.telegraphCells || enemy.telegraphCells.length === 0) {
+        continue;
+      }
+      const progress =
+        1 - Math.max(0, (enemy.telegraphTimer ?? 0) / Math.max(0.1, enemy.telegraphMax ?? 1));
+      for (const cell of enemy.telegraphCells) {
+        const x = cell.gx * ts;
+        const y = cell.gy * ts;
+        ctx.fillStyle = `rgba(244, 63, 94, ${0.16 + 0.28 * progress * pulse})`;
+        ctx.fillRect(x + 2, y + 2, ts - 4, ts - 4);
+        ctx.strokeStyle = `rgba(251, 113, 133, ${0.55 + 0.4 * pulse})`;
+        ctx.lineWidth = Math.max(1.5, ts * 0.045);
+        ctx.strokeRect(x + 3, y + 3, ts - 6, ts - 6);
+      }
+    }
+    ctx.restore();
+  }
+
+  private renderTeleportPadsAndTraps(ctx: CanvasRenderingContext2D, ts: number): void {
+    ctx.save();
+    // Телепорт-платформы
+    for (const pad of this.teleportPads) {
+      const cx = (pad.gx + 0.5) * ts;
+      const cy = (pad.gy + 0.5) * ts;
+      const ready = pad.cooldown <= 0;
+      const r = ts * 0.34;
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.globalAlpha = ready ? 0.9 : 0.35;
+      const grad = ctx.createRadialGradient(0, 0, 2, 0, 0, r * 1.3);
+      grad.addColorStop(0, pad.color);
+      grad.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 1.3, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.rotate(this.globalTime * (ready ? 2.6 : 0.5));
+      ctx.strokeStyle = pad.color;
+      ctx.lineWidth = Math.max(2, ts * 0.055);
+      ctx.setLineDash([ts * 0.14, ts * 0.08]);
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.88, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.22, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Импульсные красные шок-плиты (с наглядным крестом поражения ±2 клетки и иконкой ⚡)
+    const trapPulse = 0.55 + 0.45 * Math.sin(this.globalTime * 16);
+    const trapDirs = [
+      { dx: 1, dy: 0 },
+      { dx: -1, dy: 0 },
+      { dx: 0, dy: 1 },
+      { dx: 0, dy: -1 },
+    ];
+    for (const plate of this.trapPlates) {
+      const x = plate.gx * ts;
+      const y = plate.gy * ts;
+      const pad = ts * 0.12;
+      const isCharging = plate.state === 'CHARGING';
+      const isCooling = plate.state === 'COOLDOWN';
+      const cx = (plate.gx + 0.5) * ts;
+      const cy = (plate.gy + 0.5) * ts;
+
+      // При заряде подсвечиваем крест ±2 клетки, чтобы игрок сразу видел зону оглушения врагов!
+      if (isCharging) {
+        for (const d of trapDirs) {
+          for (let step = 1; step <= 2; step++) {
+            const tx = plate.gx + d.dx * step;
+            const ty = plate.gy + d.dy * step;
+            if (tx < 1 || tx >= this.cols - 1 || ty < 1 || ty >= this.rows - 1) break;
+            if (this.grid[ty][tx] === TileType.WALL_SOLID) break;
+            ctx.fillStyle = `rgba(250, 204, 21, ${0.14 + 0.14 * trapPulse})`;
+            ctx.fillRect(tx * ts + 3, ty * ts + 3, ts - 6, ts - 6);
+            ctx.strokeStyle = `rgba(251, 191, 36, ${0.45 + 0.35 * trapPulse})`;
+            ctx.lineWidth = Math.max(1.2, ts * 0.035);
+            ctx.strokeRect(tx * ts + 4, ty * ts + 4, ts - 8, ts - 8);
+          }
+        }
+      }
+
+      ctx.save();
+      ctx.fillStyle = isCharging
+        ? `rgba(251, 146, 60, ${0.28 + 0.2 * trapPulse})`
+        : isCooling
+        ? 'rgba(51, 65, 85, 0.35)'
+        : 'rgba(244, 63, 94, 0.24)';
+      ctx.strokeStyle = isCharging ? '#FACC15' : isCooling ? '#64748B' : '#FB7185';
+      ctx.lineWidth = Math.max(1.8, ts * 0.05);
+      ctx.beginPath();
+      ctx.roundRect(x + pad, y + pad, ts - pad * 2, ts - pad * 2, ts * 0.1);
+      ctx.fill();
+      ctx.stroke();
+
+      if (isCharging) {
+        const progress = Math.max(0, Math.min(1, 1 - plate.timer / 1.4));
+        ctx.strokeStyle = '#FEF08A';
+        ctx.lineWidth = Math.max(2.2, ts * 0.065);
+        ctx.beginPath();
+        ctx.arc(cx, cy, ts * 0.25, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * progress);
+        ctx.stroke();
+      }
+
+      ctx.fillStyle = isCharging ? '#FEF08A' : isCooling ? '#94A3B8' : '#FDA4AF';
+      ctx.font = `900 ${Math.round(ts * 0.28)}px system-ui, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(isCooling ? '·' : '⚡', cx, cy + 1);
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+
   /**
    * Динамическое освещение на полу арены (эффект свечения неона и взрывов)
    */
@@ -5667,67 +6243,20 @@ export class BombergirlEngine {
       ctx.fill();
     }
 
-    // Пульсирующее свечение под бомбами (+ лазерные линии Царь-Бомбы и грозовая аура Штормового Апокалипсиса!)
+    // Пульсирующее свечение под бомбами (в том числе скользящими)
     for (const bomb of this.bombs) {
-      const cx = (bomb.gx + 0.5) * ts;
-      const cy = (bomb.gy + 0.5) * ts;
+      const cx = bomb.x * ts;
+      const cy = bomb.y * ts;
       const pulse = 0.8 + 0.25 * Math.sin(this.globalTime * 14);
-      const radius = ts * (bomb.isApocalypseBomb ? 2.1 : bomb.isTsarBomb ? 1.55 : 1.15) * pulse;
+      const radius = ts * (bomb.tier >= 19 ? 1.48 : bomb.tier >= 14 ? 1.28 : 1.12) * pulse;
       const grad = ctx.createRadialGradient(cx, cy, 2, cx, cy, radius);
-      const rgb = bomb.isApocalypseBomb
-        ? '192, 132, 252'
-        : bomb.isTsarBomb
-        ? '239, 68, 68'
-        : TIER_STYLES[bomb.tier].glowRgb;
-      grad.addColorStop(
-        0,
-        `rgba(${rgb}, ${bomb.isApocalypseBomb ? 0.65 : bomb.isTsarBomb ? 0.58 : 0.38})`
-      );
+      const rgb = TIER_STYLES[bomb.tier].glowRgb;
+      grad.addColorStop(0, `rgba(${rgb}, ${bomb.tier >= 19 ? 0.54 : 0.38})`);
       grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
       ctx.fillStyle = grad;
       ctx.beginPath();
       ctx.arc(cx, cy, radius, 0, Math.PI * 2);
       ctx.fill();
-
-      if (bomb.isApocalypseBomb) {
-        // Изящная пульсирующая грозовая аура Зевса с фиолетово-голубыми спиралями
-        ctx.save();
-        for (let k = 0; k < 2; k++) {
-          const ringR = ts * (0.95 + k * 0.55 + 0.16 * Math.sin(this.globalTime * 10 + k * 2));
-          ctx.strokeStyle = k === 0 ? 'rgba(125, 211, 252, 0.55)' : 'rgba(192, 132, 252, 0.5)';
-          ctx.lineWidth = Math.max(1.8, ts * 0.055);
-          ctx.beginPath();
-          ctx.arc(cx, cy, ringR, 0, Math.PI * 2);
-          ctx.stroke();
-        }
-        ctx.restore();
-      } else if (bomb.isTsarBomb) {
-        // Предупреждающий прицельный крест Царь-Бомбы от стены до стены (сквозь все преграды!)
-        const laserAlpha = 0.26 + 0.22 * Math.sin(this.globalTime * 18);
-        ctx.save();
-        ctx.strokeStyle = `rgba(250, 204, 21, ${laserAlpha})`;
-        ctx.lineWidth = Math.max(3, ts * 0.14);
-        ctx.setLineDash([ts * 0.35, ts * 0.2]);
-        ctx.beginPath();
-        // Горизонтальная линия от левой до правой внешней стены
-        ctx.moveTo(ts, cy);
-        ctx.lineTo((this.cols - 1) * ts, cy);
-        // Вертикальная линия от верхней до нижней внешней стены
-        ctx.moveTo(cx, ts);
-        ctx.lineTo(cx, (this.rows - 1) * ts);
-        ctx.stroke();
-
-        ctx.strokeStyle = `rgba(239, 68, 68, ${laserAlpha * 1.15})`;
-        ctx.lineWidth = Math.max(1.5, ts * 0.05);
-        ctx.setLineDash([]);
-        ctx.beginPath();
-        ctx.moveTo(ts, cy);
-        ctx.lineTo((this.cols - 1) * ts, cy);
-        ctx.moveTo(cx, ts);
-        ctx.lineTo(cx, (this.rows - 1) * ts);
-        ctx.stroke();
-        ctx.restore();
-      }
     }
 
     // Свечение под Бомбергёрл (ярко-голубое в фазе прохождения сквозь стены)
@@ -5820,20 +6349,44 @@ export class BombergirlEngine {
     ctx.fillRect(x + pad + 2, y + pad + 3, ts - pad * 2, ts - pad * 2);
 
     const isGolden = this.goldenCratePos !== null && this.goldenCratePos.gx === gx && this.goldenCratePos.gy === gy;
+    const isArmored = this.armoredCrates.has(`${gx},${gy}`);
 
     // Передняя 2.5D-фаска
-    ctx.fillStyle = isGolden ? '#92400E' : biome.crateFront;
+    ctx.fillStyle = isGolden ? '#92400E' : isArmored ? '#334155' : biome.crateFront;
     ctx.fillRect(x + pad, y + ts - pad - depth, ts - pad * 2, depth);
 
     // Верхняя крышка контейнера
     const topY = y + pad - depth * 0.3;
     const topH = ts - pad * 2 - depth * 0.7;
-    ctx.fillStyle = isGolden ? '#D97706' : biome.crateTop;
+    ctx.fillStyle = isGolden ? '#D97706' : isArmored ? '#64748B' : biome.crateTop;
     ctx.fillRect(x + pad, topY, ts - pad * 2, topH);
+
+    if (isArmored && !isGolden) {
+      // Стальная броня: двойная окантовка и заклёпки по углам
+      ctx.strokeStyle = '#E2E8F0';
+      ctx.lineWidth = Math.max(1.8, ts * 0.055);
+      ctx.strokeRect(x + pad + 1, topY + 1, ts - pad * 2 - 2, topH - 2);
+      ctx.fillStyle = '#F8FAFC';
+      const rivetR = Math.max(1.5, ts * 0.045);
+      const rx1 = x + pad * 2.2;
+      const rx2 = x + ts - pad * 2.2;
+      const ry1 = topY + pad * 1.6;
+      const ry2 = topY + topH - pad * 1.6;
+      for (const [rvx, rvy] of [
+        [rx1, ry1],
+        [rx2, ry1],
+        [rx1, ry2],
+        [rx2, ry2],
+      ]) {
+        ctx.beginPath();
+        ctx.arc(rvx, rvy, rivetR, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
 
     // Неоновое перекрестие энерго-ядра (или сияющая корона Золотого Энерго-Сундука!)
     const pulse = 0.65 + 0.35 * Math.sin(this.globalTime * (isGolden ? 8 : 4) + (gx + gy) * 0.7);
-    ctx.strokeStyle = isGolden ? '#FEF08A' : hitState ? '#FB923C' : biome.crateCore;
+    ctx.strokeStyle = isGolden ? '#FEF08A' : isArmored ? '#CBD5E1' : hitState ? '#FB923C' : biome.crateCore;
     ctx.globalAlpha = pulse;
     ctx.lineWidth = Math.max(1.6, ts * (isGolden ? 0.075 : 0.055));
     ctx.strokeRect(x + pad * 2.4, topY + pad * 1.8, ts - pad * 4.8, topH - pad * 3.6);
@@ -5867,7 +6420,7 @@ export class BombergirlEngine {
     }
     ctx.globalAlpha = 1;
 
-    // Светящиеся трещины после ударов Тараном (1/3 и 2/3)
+    // Светящиеся трещины после ударов Тараном (1/2)
     if (hitState && hitState.hits > 0) {
       ctx.save();
       ctx.strokeStyle = hitState.hits >= 2 ? '#FEF08A' : '#FB923C';
@@ -6108,6 +6661,7 @@ export class BombergirlEngine {
       RAM: { bg: '#3B1508', border: '#FB923C', label: '💥' },
       PHASE_WALL: { bg: '#0C1A3A', border: '#67E8F9', label: '👻' },
       ROCKET_BOMB: { bg: '#3B0A14', border: '#FB923C', label: '🚀' },
+      BOMB_KICK: { bg: '#2A1F04', border: '#FACC15', label: '🥾' },
     };
 
     const style = palette[item.type];
@@ -6119,16 +6673,26 @@ export class BombergirlEngine {
     ctx.ellipse(cx, (item.y + 0.28) * ts, r * 0.75, r * 0.28, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Особое внешнее сияющее кольцо для редкого 1-на-уровень бонуса «Сквозь стены»
-    if (item.type === 'PHASE_WALL') {
+    // Особое внешнее сияющее кольцо для редкого бонуса «Сквозь стены» и предмета «Бросок/Пинок»
+    if (item.type === 'PHASE_WALL' || item.type === 'BOMB_KICK') {
       const auraR = r * (1.26 + 0.14 * Math.sin(this.globalTime * 7));
-      ctx.strokeStyle = 'rgba(103, 232, 249, 0.78)';
+      ctx.strokeStyle = item.type === 'BOMB_KICK' ? 'rgba(250, 204, 21, 0.88)' : 'rgba(103, 232, 249, 0.78)';
       ctx.lineWidth = 2;
       ctx.setLineDash([4, 3]);
       ctx.beginPath();
       ctx.arc(cx, cy, auraR, 0, Math.PI * 2);
       ctx.stroke();
       ctx.setLineDash([]);
+    }
+
+    // Пульсирующая красная рамка угрозы сгорания лута от бомбы!
+    if (item.burnProtectionTimer <= 0 && this.isTileInBombDanger(item.gx, item.gy)) {
+      const warnAlpha = 0.55 + 0.45 * Math.sin(this.globalTime * 24);
+      ctx.strokeStyle = `rgba(251, 113, 133, ${warnAlpha})`;
+      ctx.lineWidth = Math.max(2, ts * 0.065);
+      ctx.beginPath();
+      ctx.arc(cx, cy, r * 1.38, 0, Math.PI * 2);
+      ctx.stroke();
     }
 
     // Капсула бонуса
@@ -6285,6 +6849,22 @@ export class BombergirlEngine {
       ctx.closePath();
       ctx.fill();
       ctx.restore();
+    } else if (item.type === 'BOMB_KICK') {
+      // Золотой кибер-ботинок + стрелка пинка вперёд (выпадает с Босса)
+      ctx.fillStyle = '#FACC15';
+      ctx.beginPath();
+      ctx.roundRect(cx - r * 0.45, cy - r * 0.42, r * 0.42, r * 0.62, r * 0.1);
+      ctx.roundRect(cx - r * 0.45, cy + r * 0.02, r * 0.86, r * 0.34, r * 0.12);
+      ctx.fill();
+      ctx.strokeStyle = '#FFFFFF';
+      ctx.lineWidth = Math.max(1.8, ts * 0.055);
+      ctx.beginPath();
+      ctx.moveTo(cx + r * 0.05, cy - r * 0.24);
+      ctx.lineTo(cx + r * 0.48, cy - r * 0.24);
+      ctx.lineTo(cx + r * 0.3, cy - r * 0.42);
+      ctx.moveTo(cx + r * 0.48, cy - r * 0.24);
+      ctx.lineTo(cx + r * 0.3, cy - r * 0.06);
+      ctx.stroke();
     }
 
     ctx.restore();
@@ -6335,20 +6915,25 @@ export class BombergirlEngine {
     ctx.beginPath();
     ctx.arc(cx, cy - r * 0.15, r * 0.28, 0, Math.PI * 2);
     ctx.fill();
+
+    // Предупреждение о сгорании кристалла от бомбы
+    if (orb.burnProtectionTimer <= 0 && this.isTileInBombDanger(orb.gx, orb.gy)) {
+      const warnAlpha = 0.55 + 0.45 * Math.sin(this.globalTime * 24);
+      ctx.strokeStyle = `rgba(251, 113, 133, ${warnAlpha})`;
+      ctx.lineWidth = Math.max(1.8, ts * 0.055);
+      ctx.beginPath();
+      ctx.arc(cx, cy, r * 1.7, 0, Math.PI * 2);
+      ctx.stroke();
+    }
     ctx.restore();
   }
 
   /**
-   * Рендеринг бомбы для всех 20 уровней спектра эволюции:
-   * - Ур. 1–13: полный спектр от Оранжевой Плазмы до Розовой Плазмы
-   * - Ур. 14: Красная Электробомба
-   * - Ур. 15–18: Рубиновый Пробой -> Платина -> Радужная Призма -> Золотая Сверхновая
-   * - Ур. 19 (ПРЕДПОСЛЕДНИЙ): Чёрная Сингулярность (чёрная бомба с чёрными молниями)
-   * - Ур. 20 (ФИНАЛЬНЫЙ): Астральный Шторм (переплетающиеся светло-синие и фиолетовые искры!)
+   * Рендеринг бомбы для всех 20 уровней эволюции (с плавным скольжением при пинке)
    */
   private renderBomb(ctx: CanvasRenderingContext2D, bomb: BombEntity, ts: number): void {
-    const cx = (bomb.gx + 0.5) * ts;
-    const cy = (bomb.gy + 0.5) * ts;
+    const cx = bomb.x * ts;
+    const cy = bomb.y * ts;
     const progress = 1 - bomb.timer / bomb.maxTime;
     const pulseFreq = 7 + progress * 18;
     const scale = 1 + Math.sin(this.globalTime * pulseFreq) * (0.08 + progress * 0.1);
@@ -6374,54 +6959,9 @@ export class BombergirlEngine {
       ctx.setLineDash([]);
     }
 
-    if (bomb.isApocalypseBomb) {
-      // ШТОРМОВОЙ АПОКАЛИПСИС (каждая 50-я бомба): сфера молний Зевса с фиолетово-голубым переплетением!
-      const ar = r * 1.28;
-      const stormGrad = ctx.createRadialGradient(cx - ar * 0.2, cy - ar * 0.2, ar * 0.08, cx, cy, ar);
-      stormGrad.addColorStop(0, '#FFFFFF');
-      stormGrad.addColorStop(0.28, '#7DD3FC');
-      stormGrad.addColorStop(0.65, '#9333EA');
-      stormGrad.addColorStop(1, '#1E1B4B');
-      ctx.fillStyle = stormGrad;
-      ctx.beginPath();
-      ctx.arc(cx, cy, ar, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Две вращающиеся переплетённые орбиты Зевса (светло-синяя и фиолетовая)
-      ctx.save();
-      ctx.translate(cx, cy);
-      for (let orbit = 0; orbit < 2; orbit++) {
-        ctx.save();
-        ctx.rotate(this.globalTime * (orbit === 0 ? 5.5 : -4.8) + orbit * Math.PI * 0.5);
-        ctx.strokeStyle = orbit === 0 ? '#BAE6FD' : '#E879F9';
-        ctx.lineWidth = Math.max(2, ts * 0.055);
-        ctx.beginPath();
-        ctx.ellipse(0, 0, ar * 1.38, ar * 0.52, 0, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.restore();
-      }
-
-      // Изящный знак молнии Зевса в центре
-      ctx.fillStyle = '#FFFFFF';
-      ctx.beginPath();
-      ctx.moveTo(ar * 0.1, -ar * 0.62);
-      ctx.lineTo(-ar * 0.34, ar * 0.06);
-      ctx.lineTo(ar * 0.02, ar * 0.06);
-      ctx.lineTo(-ar * 0.14, ar * 0.64);
-      ctx.lineTo(ar * 0.36, -ar * 0.08);
-      ctx.lineTo(0, -ar * 0.08);
-      ctx.closePath();
-      ctx.fill();
-      ctx.restore();
-
-      ctx.restore();
-      return;
-    }
-
     if (bomb.isRocketBomb) {
       // БОМБА-РАКЕТНИЦА: бронированная 4-ствольная пусковая установка с 4 мини-ракетами!
       const rr = r * 1.14;
-      // Вращающееся тактическое кольцо наведения
       ctx.strokeStyle = '#FB923C';
       ctx.lineWidth = 2;
       ctx.setLineDash([4, 3]);
@@ -6430,7 +6970,6 @@ export class BombergirlEngine {
       ctx.stroke();
       ctx.setLineDash([]);
 
-      // 4 выступающие боеголовки ракет (вверх, вниз, влево, вправо)
       const podDirs = [0, Math.PI / 2, Math.PI, -Math.PI / 2];
       for (const ang of podDirs) {
         ctx.save();
@@ -6448,7 +6987,6 @@ export class BombergirlEngine {
         ctx.restore();
       }
 
-      // Центральный реактор ракетницы
       const podGrad = ctx.createRadialGradient(cx - rr * 0.2, cy - rr * 0.2, rr * 0.1, cx, cy, rr * 0.86);
       podGrad.addColorStop(0, '#FEF08A');
       podGrad.addColorStop(0.4, '#F97316');
@@ -6462,67 +7000,10 @@ export class BombergirlEngine {
       ctx.lineWidth = Math.max(2, ts * 0.06);
       ctx.stroke();
 
-      // Яркое ядро пуска
       ctx.fillStyle = '#FFFFFF';
       ctx.beginPath();
       ctx.arc(cx, cy, rr * 0.26, 0, Math.PI * 2);
       ctx.fill();
-
-      ctx.restore();
-      return;
-    }
-
-    if (bomb.isTsarBomb) {
-      // ЦАРЬ-БОМБА (каждая 10-я бомба): тяжёлый титаново-золотой корпус с алым ободом и символом ☢
-      const tr = r * 1.22;
-
-      // Пульсирующее внешнее аварийное кольцо
-      ctx.strokeStyle = progress > 0.6 ? '#EF4444' : '#FDE047';
-      ctx.lineWidth = 2.6;
-      ctx.setLineDash([5, 3]);
-      ctx.beginPath();
-      ctx.arc(cx, cy, tr * (1.28 + 0.1 * Math.sin(this.globalTime * 18)), 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.setLineDash([]);
-
-      // Основная сфера боеголовки
-      const tsarGrad = ctx.createRadialGradient(cx - tr * 0.25, cy - tr * 0.25, tr * 0.1, cx, cy, tr);
-      tsarGrad.addColorStop(0, '#FEF08A');
-      tsarGrad.addColorStop(0.28, '#DC2626');
-      tsarGrad.addColorStop(0.7, '#271315');
-      tsarGrad.addColorStop(1, '#09090B');
-      ctx.fillStyle = tsarGrad;
-      ctx.beginPath();
-      ctx.arc(cx, cy, tr, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.strokeStyle = '#FACC15';
-      ctx.lineWidth = Math.max(2.4, ts * 0.075);
-      ctx.stroke();
-
-      // Процедурный трилистник радиации ☢ в центре
-      ctx.save();
-      ctx.translate(cx, cy);
-      ctx.rotate(this.globalTime * (3.5 + progress * 8));
-      ctx.fillStyle = '#FDE047';
-      for (let i = 0; i < 3; i++) {
-        const a0 = (i * Math.PI * 2) / 3 - 0.38;
-        const a1 = a0 + 0.76;
-        ctx.beginPath();
-        ctx.moveTo(0, 0);
-        ctx.arc(0, 0, tr * 0.68, a0, a1);
-        ctx.closePath();
-        ctx.fill();
-      }
-      ctx.fillStyle = '#18181B';
-      ctx.beginPath();
-      ctx.arc(0, 0, tr * 0.24, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#FFFFFF';
-      ctx.beginPath();
-      ctx.arc(0, 0, tr * 0.12, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
 
       ctx.restore();
       return;
@@ -6545,132 +7026,104 @@ export class BombergirlEngine {
       ctx.arc(cx + r * 0.35, cy - r * 0.85, r * 0.24, 0, Math.PI * 2);
       ctx.fill();
     } else if (t === 14) {
-      // Ур. 14 — КРАСНАЯ ЭЛЕКТРОБОМБА (алый корпус + трескучие красно-белые разряды высокого напряжения!)
-      const grad = ctx.createRadialGradient(cx - r * 0.2, cy - r * 0.2, r * 0.12, cx, cy, r * 1.08);
-      grad.addColorStop(0, '#FFF1F2');
-      grad.addColorStop(0.32, '#FF1744');
-      grad.addColorStop(0.75, '#B91C1C');
+      // Ур. 14 — КРАСНАЯ ЭЛЕКТРОБОМБА: пульсирующее багровое ядро + 2 дуговых кольца
+      const grad = ctx.createRadialGradient(cx - r * 0.15, cy - r * 0.15, r * 0.1, cx, cy, r * 1.12);
+      grad.addColorStop(0, '#FFFFFF');
+      grad.addColorStop(0.35, '#FF4D6D');
+      grad.addColorStop(0.8, '#DC2626');
       grad.addColorStop(1, '#450A0A');
       ctx.fillStyle = grad;
       ctx.beginPath();
-      ctx.arc(cx, cy, r * 1.06, 0, Math.PI * 2);
+      ctx.arc(cx, cy, r * 1.08, 0, Math.PI * 2);
       ctx.fill();
-
-      ctx.strokeStyle = '#FF1744';
-      ctx.lineWidth = 2.6;
+      ctx.strokeStyle = '#FCA5A5';
+      ctx.lineWidth = 2.2;
       ctx.beginPath();
-      for (let i = 0; i < 12; i++) {
-        const a = (i / 12) * Math.PI * 2 + this.globalTime * 11;
-        const rad = i % 2 === 0 ? r * 1.38 : r * 0.98;
-        const rx = cx + Math.cos(a) * rad;
-        const ry = cy + Math.sin(a) * rad;
+      ctx.ellipse(cx, cy, r * 1.38, r * 0.48, this.globalTime * 6, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.strokeStyle = '#FF2A4D';
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, r * 1.38, r * 0.48, -this.globalTime * 6, 0, Math.PI * 2);
+      ctx.stroke();
+    } else if (t === 17) {
+      // Ур. 17 — РАДУЖНАЯ ПРИЗМА
+      const hueShift = (this.globalTime * 180) % 360;
+      ctx.fillStyle = `hsl(${hueShift}, 95%, 65%)`;
+      ctx.beginPath();
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2 + this.globalTime * 4;
+        const rx = cx + Math.cos(a) * r * 1.15;
+        const ry = cy + Math.sin(a) * r * 1.15;
         if (i === 0) ctx.moveTo(rx, ry);
         else ctx.lineTo(rx, ry);
       }
       ctx.closePath();
-      ctx.stroke();
-
-      ctx.strokeStyle = '#FFFFFF';
-      ctx.lineWidth = 1.8;
-      ctx.beginPath();
-      ctx.moveTo(cx + r * 0.12, cy - r * 0.52);
-      ctx.lineTo(cx - r * 0.25, cy + r * 0.04);
-      ctx.lineTo(cx + r * 0.08, cy + r * 0.04);
-      ctx.lineTo(cx - r * 0.14, cy + r * 0.54);
-      ctx.stroke();
-    } else if (t === 17) {
-      // Ур. 17 — РАДУЖНАЯ ПРИЗМА (переливающийся спектр)
-      const hue = (this.globalTime * 200) % 360;
-      const grad = ctx.createRadialGradient(cx, cy, r * 0.1, cx, cy, r * 1.1);
-      grad.addColorStop(0, '#FFFFFF');
-      grad.addColorStop(0.45, `hsl(${hue}, 95%, 65%)`);
-      grad.addColorStop(1, `hsl(${(hue + 140) % 360}, 90%, 45%)`);
-      ctx.fillStyle = grad;
-      ctx.beginPath();
-      ctx.arc(cx, cy, r * 1.08, 0, Math.PI * 2);
       ctx.fill();
       ctx.strokeStyle = '#FFFFFF';
       ctx.lineWidth = 2;
-      ctx.beginPath();
-      for (let i = 0; i < 6; i++) {
-        const a = (i / 6) * Math.PI * 2 + this.globalTime * 6;
-        const rx = cx + Math.cos(a) * r * 1.3;
-        const ry = cy + Math.sin(a) * r * 1.3;
-        if (i === 0) ctx.moveTo(rx, ry);
-        else ctx.lineTo(rx, ry);
-      }
-      ctx.closePath();
       ctx.stroke();
     } else if (t === 18) {
       // Ур. 18 — ЗОЛОТАЯ СВЕРХНОВАЯ
-      const grad = ctx.createRadialGradient(cx, cy, r * 0.1, cx, cy, r * 1.12);
+      const grad = ctx.createRadialGradient(cx, cy, r * 0.1, cx, cy, r * 1.25);
       grad.addColorStop(0, '#FFFFFF');
       grad.addColorStop(0.45, '#FDE047');
-      grad.addColorStop(0.85, '#D97706');
-      grad.addColorStop(1, '#78350F');
+      grad.addColorStop(1, '#B45309');
       ctx.fillStyle = grad;
       ctx.beginPath();
-      ctx.arc(cx, cy, r * 1.08, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = '#FEF08A';
-      ctx.lineWidth = 2.2;
-      for (let i = 0; i < 8; i++) {
-        const a = (i / 8) * Math.PI * 2 + this.globalTime * 5;
-        ctx.beginPath();
-        ctx.moveTo(cx + Math.cos(a) * r * 0.95, cy + Math.sin(a) * r * 0.95);
-        ctx.lineTo(cx + Math.cos(a) * r * 1.4, cy + Math.sin(a) * r * 1.4);
-        ctx.stroke();
-      }
-    } else if (t === 19) {
-      // Ур. 19 (ПРЕДПОСЛЕДНИЙ) — ЧЁРНАЯ БОМБА СИНГУЛЯРНОСТИ
-      const aura = ctx.createRadialGradient(cx, cy, r * 0.85, cx, cy, r * 1.55);
-      aura.addColorStop(0, 'rgba(192, 132, 252, 0.92)');
-      aura.addColorStop(0.55, 'rgba(126, 34, 206, 0.45)');
-      aura.addColorStop(1, 'rgba(0, 0, 0, 0)');
-      ctx.fillStyle = aura;
-      ctx.beginPath();
-      ctx.arc(cx, cy, r * 1.55, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.fillStyle = '#020106';
-      ctx.beginPath();
-      ctx.arc(cx, cy, r * 1.1, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.strokeStyle = '#E9D5FF';
-      ctx.lineWidth = 2.4;
-      ctx.stroke();
-
-      ctx.strokeStyle = '#A855F7';
-      ctx.lineWidth = 3.2;
-      ctx.beginPath();
-      for (let i = 0; i < 10; i++) {
-        const a = (i / 10) * Math.PI * 2 - this.globalTime * 10;
-        const rad = i % 2 === 0 ? r * 1.44 : r * 1.06;
+      for (let i = 0; i < 12; i++) {
+        const a = (i / 12) * Math.PI * 2 + this.globalTime * 5;
+        const rad = i % 2 === 0 ? r * 1.32 : r * 0.78;
         const rx = cx + Math.cos(a) * rad;
         const ry = cy + Math.sin(a) * rad;
         if (i === 0) ctx.moveTo(rx, ry);
         else ctx.lineTo(rx, ry);
       }
       ctx.closePath();
+      ctx.fill();
+    } else if (t === 19) {
+      // Ур. 19 (ПРЕДПОСЛЕДНИЙ) — ЧЁРНАЯ СИНГУЛЯРНОСТЬ: чёрное ядро + шипы Чёрной молнии + неоново-фиолетовый ореол
+      const aura = ctx.createRadialGradient(cx, cy, r * 0.4, cx, cy, r * 1.5);
+      aura.addColorStop(0, 'rgba(2, 1, 6, 0.96)');
+      aura.addColorStop(0.58, 'rgba(168, 85, 247, 0.72)');
+      aura.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = aura;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r * 1.5, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#04010A';
+      ctx.strokeStyle = '#C084FC';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      for (let i = 0; i < 10; i++) {
+        const a = (i / 10) * Math.PI * 2 + this.globalTime * 5;
+        const rad = i % 2 === 0 ? r * 1.24 : r * 0.76;
+        const rx = cx + Math.cos(a) * rad;
+        const ry = cy + Math.sin(a) * rad;
+        if (i === 0) ctx.moveTo(rx, ry);
+        else ctx.lineTo(rx, ry);
+      }
+      ctx.closePath();
+      ctx.fill();
       ctx.stroke();
 
-      ctx.strokeStyle = '#020106';
+      ctx.strokeStyle = '#E9D5FF';
       ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r * 0.45, 0, Math.PI * 2);
       ctx.stroke();
     } else if (t === 20) {
       // Ур. 20 (ФИНАЛЬНЫЙ) — АСТРАЛЬНЫЙ ШТОРМ: искрящееся светло-синее и фиолетовое переплетённое ядро!
-      const aura = ctx.createRadialGradient(cx, cy, r * 0.2, cx, cy, r * 1.6);
+      const aura = ctx.createRadialGradient(cx, cy, r * 0.2, cx, cy, r * 1.55);
       aura.addColorStop(0, 'rgba(255, 255, 255, 0.95)');
       aura.addColorStop(0.4, 'rgba(125, 211, 252, 0.72)');
       aura.addColorStop(0.75, 'rgba(192, 132, 252, 0.45)');
       aura.addColorStop(1, 'rgba(0, 0, 0, 0)');
       ctx.fillStyle = aura;
       ctx.beginPath();
-      ctx.arc(cx, cy, r * 1.6, 0, Math.PI * 2);
+      ctx.arc(cx, cy, r * 1.55, 0, Math.PI * 2);
       ctx.fill();
 
-      // Переливающееся светло-сине-фиолетовое ядро
       const coreGrad = ctx.createLinearGradient(cx - r, cy - r, cx + r, cy + r);
       coreGrad.addColorStop(0, '#7DD3FC');
       coreGrad.addColorStop(0.5, '#FFFFFF');
@@ -6680,83 +7133,60 @@ export class BombergirlEngine {
       ctx.arc(cx, cy, r * 1.06, 0, Math.PI * 2);
       ctx.fill();
 
-      // Два переплетающихся эллиптических кольца: светло-синее и фиолетовое!
       ctx.strokeStyle = '#7DD3FC';
       ctx.lineWidth = 2.4;
       ctx.beginPath();
-      ctx.ellipse(cx, cy, r * 1.46, r * 0.52, this.globalTime * 5.5, 0, Math.PI * 2);
+      ctx.ellipse(cx, cy, r * 1.42, r * 0.5, this.globalTime * 5.5, 0, Math.PI * 2);
       ctx.stroke();
 
       ctx.strokeStyle = '#C084FC';
       ctx.lineWidth = 2.4;
       ctx.beginPath();
-      ctx.ellipse(cx, cy, r * 1.46, r * 0.52, -this.globalTime * 5.5 + Math.PI / 2, 0, Math.PI * 2);
+      ctx.ellipse(cx, cy, r * 1.42, r * 0.5, -this.globalTime * 5.5 + Math.PI / 2, 0, Math.PI * 2);
       ctx.stroke();
 
-      // Искрящиеся белые звёздочки вокруг бомбы
       ctx.fillStyle = '#FFFFFF';
       for (let i = 0; i < 4; i++) {
         const a = this.globalTime * 7 + (i * Math.PI) / 2;
-        const sx = cx + Math.cos(a) * r * 1.32;
-        const sy = cy + Math.sin(a) * r * 1.32;
+        const sx = cx + Math.cos(a) * r * 1.28;
+        const sy = cy + Math.sin(a) * r * 1.28;
         ctx.beginPath();
         ctx.arc(sx, sy, Math.max(1.8, r * 0.16), 0, Math.PI * 2);
         ctx.fill();
       }
     } else {
-      // Уровни 2..13, 15, 16: богатая цветовая и геометрическая прогрессия всего спектра
+      // Уровни 2..13, 15, 16: прогрессирующие кристаллы, ромбы и электро-орбиты
       const grad = ctx.createRadialGradient(cx - r * 0.2, cy - r * 0.2, r * 0.1, cx, cy, r * 1.04);
       grad.addColorStop(0, style.core);
       grad.addColorStop(0.52, style.mid);
       grad.addColorStop(1, '#0F172A');
       ctx.fillStyle = grad;
       ctx.beginPath();
-      ctx.arc(cx, cy, r * (t >= 12 ? 1.06 : 1.0), 0, Math.PI * 2);
+      ctx.arc(cx, cy, r * (t >= 9 ? 1.06 : 1.0), 0, Math.PI * 2);
       ctx.fill();
 
       ctx.strokeStyle = style.accent;
       ctx.lineWidth = 2;
-      if (t <= 4) {
-        // Солнечные / Лаймовые лучи
-        for (let i = 0; i < 6; i++) {
-          const a = (i / 6) * Math.PI * 2 + this.globalTime * (3 + t);
-          ctx.beginPath();
-          ctx.moveTo(cx + Math.cos(a) * r * 0.9, cy + Math.sin(a) * r * 0.9);
-          ctx.lineTo(cx + Math.cos(a) * r * 1.24, cy + Math.sin(a) * r * 1.24);
-          ctx.stroke();
-        }
-      } else if (t <= 8) {
-        // Кристаллический многоугольник (Изумруд -> Мята -> Крио -> Сапфир)
-        const sides = t === 7 ? 3 : 6;
+      if (t <= 8) {
+        const sides = t <= 3 ? 6 : t <= 5 ? 4 : 8;
         ctx.beginPath();
         for (let i = 0; i < sides; i++) {
-          const a = (i / sides) * Math.PI * 2 + this.globalTime * 4.5;
-          const rx = cx + Math.cos(a) * r * 1.22;
-          const ry = cy + Math.sin(a) * r * 1.22;
+          const a = (i / sides) * Math.PI * 2 + this.globalTime * (3 + t * 0.5);
+          const rx = cx + Math.cos(a) * r * 1.24;
+          const ry = cy + Math.sin(a) * r * 1.24;
           if (i === 0) ctx.moveTo(rx, ry);
           else ctx.lineTo(rx, ry);
         }
         ctx.closePath();
         ctx.stroke();
-      } else if (t <= 13) {
-        // Электро-орбиты (Молния -> Индиго -> УФ -> Маджента -> Розовая Плазма)
+      } else {
+        // Ур. 9..13, 15, 16 — орбиты молнии
         ctx.beginPath();
         ctx.ellipse(cx, cy, r * 1.32, r * 0.5, this.globalTime * 5, 0, Math.PI * 2);
         ctx.stroke();
-        if (t >= 11) {
-          ctx.strokeStyle = style.lightningSecondary;
-          ctx.beginPath();
-          ctx.ellipse(cx, cy, r * 1.32, r * 0.5, -this.globalTime * 5, 0, Math.PI * 2);
-          ctx.stroke();
-        }
-      } else {
-        // Ур. 15 (Рубин) и Ур. 16 (Платина) — пробивные двойные кольца
+        ctx.strokeStyle = style.lightningSecondary;
         ctx.beginPath();
-        ctx.arc(cx, cy, r * 1.28, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.strokeStyle = style.spark;
-        ctx.beginPath();
-        ctx.ellipse(cx, cy, r * 1.36, r * 0.44, this.globalTime * 6, 0, Math.PI * 2);
+        ctx.ellipse(cx, cy, r * 1.32, r * 0.5, -this.globalTime * 5, 0, Math.PI * 2);
         ctx.stroke();
       }
     }
@@ -6769,12 +7199,15 @@ export class BombergirlEngine {
    */
   private renderBombergirl(ctx: CanvasRenderingContext2D, ts: number): void {
     const px = this.player.x * ts;
-    const py = this.player.y * ts;
+    const breachRatio = Math.min(1, Math.max(0, this.breachTimer / 0.45));
+    const dropOffset = breachRatio * breachRatio * ts * 2.1;
+    const py = this.player.y * ts - dropOffset;
+    const groundY = this.player.y * ts;
     const isPhasing = this.player.phaseWallTimer > 0;
+    const isOverdrive = this.player.overdriveTimer > 0;
 
     ctx.save();
 
-    // Полупрозрачная голограмма в режиме «Сквозь стены» + мерцание при неуязвимости
     if (isPhasing) {
       ctx.globalAlpha = 0.72 + 0.14 * Math.sin(this.globalTime * 12);
     } else if (this.player.invincibleTimer > 0 && Math.floor(this.globalTime * 16) % 2 === 0) {
@@ -6784,18 +7217,40 @@ export class BombergirlEngine {
     const stepBob = Math.abs(Math.sin(this.player.walkCycle)) * ts * 0.08;
     const footSwing = Math.sin(this.player.walkCycle) * ts * 0.12;
 
-    // Тень под героиней
+    // Тень на полу под героиней (уменьшается при десанте Breach Drop)
+    const shadowScale = 1 - breachRatio * 0.55;
     ctx.fillStyle = isPhasing ? 'rgba(103, 232, 249, 0.32)' : 'rgba(0, 0, 0, 0.45)';
     ctx.beginPath();
-    ctx.ellipse(px, py + ts * 0.34, ts * 0.28, ts * 0.12, 0, 0, Math.PI * 2);
+    ctx.ellipse(px, groundY + ts * 0.34, ts * 0.28 * shadowScale, ts * 0.12 * shadowScale, 0, 0, Math.PI * 2);
     ctx.fill();
+
+    // Огненная аура Овердрайва!
+    if (isOverdrive) {
+      const odR = ts * (0.52 + 0.08 * Math.sin(this.globalTime * 18));
+      ctx.strokeStyle = 'rgba(251, 146, 60, 0.9)';
+      ctx.lineWidth = Math.max(2, ts * 0.065);
+      ctx.beginPath();
+      ctx.arc(px, py - ts * 0.04, odR, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Кольцо Катализатора (Ур. 6: следующая бомба +1 радиус)
+    if (this.player.catalystRangeBonus > 0) {
+      ctx.strokeStyle = 'rgba(192, 132, 252, 0.85)';
+      ctx.lineWidth = Math.max(1.5, ts * 0.045);
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      ctx.arc(px, py - ts * 0.04, ts * 0.48, this.globalTime * 4, this.globalTime * 4 + Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
 
     // Развевающийся неоновый энергетический хвостик (позади шлема)
     const tailAngle = Math.atan2(-this.player.facingY || -1, -this.player.facingX) + Math.sin(this.globalTime * 9) * 0.35;
     const tailX = px + Math.cos(tailAngle) * ts * 0.38;
     const tailY = py - ts * 0.24 - stepBob + Math.sin(tailAngle) * ts * 0.22;
 
-    ctx.strokeStyle = isPhasing ? '#67E8F9' : '#FF2A85';
+    ctx.strokeStyle = isPhasing ? '#67E8F9' : isOverdrive ? '#FB923C' : '#FF2A85';
     ctx.lineWidth = Math.max(3, ts * 0.11);
     ctx.lineCap = 'round';
     ctx.beginPath();
@@ -6809,7 +7264,7 @@ export class BombergirlEngine {
     ctx.stroke();
 
     // Кибер-ботинки (анимация шагов)
-    ctx.fillStyle = '#00F5D4';
+    ctx.fillStyle = this.hasBombKickAbility() ? '#FACC15' : '#00F5D4';
     ctx.beginPath();
     ctx.arc(px - ts * 0.13, py + ts * 0.24 + footSwing, ts * 0.09, 0, Math.PI * 2);
     ctx.arc(px + ts * 0.13, py + ts * 0.24 - footSwing, ts * 0.09, 0, Math.PI * 2);
@@ -6837,7 +7292,7 @@ export class BombergirlEngine {
     }
 
     // Акцентный нагрудный реактор
-    ctx.fillStyle = isPhasing ? '#22D3EE' : '#FF2A85';
+    ctx.fillStyle = isPhasing ? '#22D3EE' : isOverdrive ? '#F97316' : '#FF2A85';
     ctx.beginPath();
     ctx.arc(px, py + ts * 0.06 - stepBob, ts * 0.07, 0, Math.PI * 2);
     ctx.fill();
@@ -6852,7 +7307,7 @@ export class BombergirlEngine {
     ctx.stroke();
 
     // Кибер-антенны на шлеме
-    ctx.fillStyle = isPhasing ? '#22D3EE' : '#FF2A85';
+    ctx.fillStyle = isPhasing ? '#22D3EE' : isOverdrive ? '#FACC15' : '#FF2A85';
     ctx.beginPath();
     ctx.arc(px - headR * 0.85, headY - headR * 0.55, ts * 0.065, 0, Math.PI * 2);
     ctx.arc(px + headR * 0.85, headY - headR * 0.55, ts * 0.065, 0, Math.PI * 2);
@@ -6873,7 +7328,7 @@ export class BombergirlEngine {
     ctx.fill();
 
     // Сияющие глаза на визоре
-    ctx.fillStyle = '#00F5D4';
+    ctx.fillStyle = isOverdrive ? '#FDE047' : '#00F5D4';
     ctx.fillRect(px - ts * 0.09 + visorOffsetX, headY - ts * 0.04 + visorOffsetY, ts * 0.06, ts * 0.07);
     ctx.fillRect(px + ts * 0.03 + visorOffsetX, headY - ts * 0.04 + visorOffsetY, ts * 0.06, ts * 0.07);
 
@@ -6991,6 +7446,22 @@ export class BombergirlEngine {
       ctx.beginPath();
       ctx.arc(ex, ey + bob, r * 1.25, 0, Math.PI * 2);
       ctx.stroke();
+    }
+
+    if (enemy.aiState === 'TELEGRAPH') {
+      const prog = 1 - Math.max(0, (enemy.telegraphTimer ?? 0) / Math.max(0.1, enemy.telegraphMax ?? 1));
+      ctx.strokeStyle = '#FB7185';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.arc(ex, ey + bob, r * (1.28 + 0.12 * Math.sin(this.globalTime * 22)), 0, Math.PI * 2);
+      ctx.stroke();
+
+      const tw = ts * 0.72;
+      const th = Math.max(3, ts * 0.08);
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
+      ctx.fillRect(ex - tw / 2, ey - r * 1.48 + bob, tw, th);
+      ctx.fillStyle = '#F43F5E';
+      ctx.fillRect(ex - tw / 2, ey - r * 1.48 + bob, tw * prog, th);
     }
 
     ctx.restore();
@@ -7347,6 +7818,23 @@ export class BombergirlEngine {
       ctx.stroke();
     }
 
+    // Телеграф контр-атаки босса (окно для контр-оглушения!)
+    if (boss.aiState === 'TELEGRAPH') {
+      const prog = 1 - Math.max(0, (boss.telegraphTimer ?? 0) / Math.max(0.1, boss.telegraphMax ?? 1));
+      ctx.strokeStyle = '#FACC15';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(bx, by + bob, r * (1.35 + 0.14 * Math.sin(this.globalTime * 24)), 0, Math.PI * 2);
+      ctx.stroke();
+
+      const cw = ts * 1.1;
+      const ch = Math.max(4, ts * 0.09);
+      ctx.fillStyle = 'rgba(2, 6, 23, 0.9)';
+      ctx.fillRect(bx - cw / 2, by - r * 1.72 + bob, cw, ch);
+      ctx.fillStyle = '#FACC15';
+      ctx.fillRect(bx - cw / 2, by - r * 1.72 + bob, cw * prog, ch);
+    }
+
     // Компактная полоска HP прямо над головой босса на арене
     const hpRatio = Math.max(0, (boss.hp ?? 1) / Math.max(1, boss.maxHp ?? 4));
     const barW = ts * 1.1;
@@ -7465,7 +7953,7 @@ export class BombergirlEngine {
   }
 
   /**
-   * Рендеринг клетки луча взрыва (20 уникальных цветов и геометрических анимаций, строго внутри коридора!)
+   * Рендеринг клетки луча взрыва (все 20 уровней эволюции, строго внутри коридора!)
    */
   private renderBlastCell(ctx: CanvasRenderingContext2D, b: BlastCell, ts: number): void {
     const ratio = Math.max(0, b.timer / b.maxTime);
@@ -7476,92 +7964,7 @@ export class BombergirlEngine {
     const t = b.tier;
 
     ctx.save();
-    if (b.isApocalypseBlast) {
-      // ШТОРМОВОЙ АПОКАЛИПСИС: воздушная сияющая вуаль с журчащими переплетениями молний Зевса
-      const pulse = 0.78 + 0.22 * Math.sin(this.globalTime * 22 + b.gx * 1.7 + b.gy * 1.3);
-      const halfA = ts * 0.48 * (0.86 + 0.14 * Math.sin(ratio * Math.PI));
-      ctx.globalCompositeOperation = 'lighter';
-
-      const grad = ctx.createRadialGradient(cx, cy, halfA * 0.06, cx, cy, halfA * 1.15);
-      grad.addColorStop(0, `rgba(224, 242, 254, ${0.52 * ratio * pulse})`);
-      grad.addColorStop(0.42, `rgba(125, 211, 252, ${0.34 * ratio})`);
-      grad.addColorStop(0.76, `rgba(168, 85, 247, ${0.38 * ratio})`);
-      grad.addColorStop(1, 'rgba(88, 28, 135, 0)');
-      ctx.fillStyle = grad;
-      ctx.beginPath();
-      ctx.roundRect(cx - halfA, cy - halfA, halfA * 2, halfA * 2, ts * 0.2);
-      ctx.fill();
-
-      // Тонкие танцующие нити тока внутри клетки (фиолетовая + светло-синяя)
-      const phase = this.globalTime * 16 + b.gx * 2.1 + b.gy * 3.4;
-      ctx.globalAlpha = Math.min(1, ratio * 1.15);
-      for (let s = 0; s < 2; s++) {
-        ctx.strokeStyle = s === 0 ? '#BAE6FD' : '#D8B4FE';
-        ctx.lineWidth = Math.max(1.2, ts * 0.036);
-        ctx.beginPath();
-        const rInner = halfA * (0.48 + s * 0.18);
-        for (let k = 0; k <= 8; k++) {
-          const a = (k / 8) * Math.PI * 2 + phase * (s === 0 ? 1 : -1.2);
-          const wobble = 1 + 0.18 * Math.sin(k * 3 + phase * 1.6);
-          const px = cx + Math.cos(a) * rInner * wobble;
-          const py = cy + Math.sin(a) * rInner * wobble;
-          if (k === 0) ctx.moveTo(px, py);
-          else ctx.lineTo(px, py);
-        }
-        ctx.closePath();
-        ctx.stroke();
-      }
-    } else if (b.isTsarBlast) {
-      // ГИПЕР-ЛУЧ ЦАРЬ-БОМБЫ: ослепительный золотисто-алый пробойный поток от стены до стены!
-      const tsarHalf = ts * 0.49 * (0.82 + 0.18 * Math.sin(ratio * Math.PI));
-      const grad = ctx.createRadialGradient(cx, cy, tsarHalf * 0.1, cx, cy, tsarHalf * 1.15);
-      grad.addColorStop(0, '#FFFFFF');
-      grad.addColorStop(0.4, '#FDE047');
-      grad.addColorStop(0.75, '#F97316');
-      grad.addColorStop(1, 'rgba(220, 38, 38, 0.92)');
-      ctx.fillStyle = grad;
-      ctx.beginPath();
-      ctx.roundRect(cx - tsarHalf, cy - tsarHalf, tsarHalf * 2, tsarHalf * 2, ts * 0.14);
-      ctx.fill();
-
-      // Яркое белое гипер-ядро пробоя
-      const inner = tsarHalf * 0.58;
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.95)';
-      ctx.beginPath();
-      ctx.roundRect(cx - inner, cy - inner, inner * 2, inner * 2, ts * 0.08);
-      ctx.fill();
-
-      // Искровое обрамление
-      ctx.strokeStyle = '#FEF08A';
-      ctx.lineWidth = Math.max(2, ts * 0.06);
-      ctx.strokeRect(cx - tsarHalf * 0.86, cy - tsarHalf * 0.86, tsarHalf * 1.72, tsarHalf * 1.72);
-    } else if (t === 19) {
-      // Ур. 19 (ПРЕДПОСЛЕДНИЙ) — ЧЁРНАЯ МОЛНИЯ: фиолетово-белая корона и абсолютно чёрная пустота внутри!
-      ctx.fillStyle = 'rgba(192, 132, 252, 0.92)';
-      ctx.beginPath();
-      ctx.roundRect(cx - half, cy - half, half * 2, half * 2, ts * 0.18);
-      ctx.fill();
-
-      const darkHalf = half * 0.78;
-      ctx.fillStyle = '#04010A';
-      ctx.beginPath();
-      ctx.roundRect(cx - darkHalf, cy - darkHalf, darkHalf * 2, darkHalf * 2, ts * 0.14);
-      ctx.fill();
-
-      ctx.strokeStyle = '#E9D5FF';
-      ctx.lineWidth = Math.max(1.6, ts * 0.05);
-      ctx.beginPath();
-      for (let i = 0; i < 8; i++) {
-        const a = (i * Math.PI) / 4 + this.globalTime * 10;
-        const rad = i % 2 === 0 ? half * 0.68 : half * 0.24;
-        const rx = cx + Math.cos(a) * rad;
-        const ry = cy + Math.sin(a) * rad;
-        if (i === 0) ctx.moveTo(rx, ry);
-        else ctx.lineTo(rx, ry);
-      }
-      ctx.closePath();
-      ctx.stroke();
-    } else if (t === 20) {
+    if (t === 20) {
       // Ур. 20 (ФИНАЛЬНЫЙ) — АСТРАЛЬНЫЙ ШТОРМ: искрящийся светло-синий и фиолетовый переплетённый взрыв!
       const grad = ctx.createLinearGradient(cx - half, cy - half, cx + half, cy + half);
       grad.addColorStop(0, 'rgba(125, 211, 252, 0.92)');
@@ -7572,7 +7975,6 @@ export class BombergirlEngine {
       ctx.roundRect(cx - half, cy - half, half * 2, half * 2, ts * 0.18);
       ctx.fill();
 
-      // Внутренняя переплетённая двойная 4-лучевая астральная звезда (светло-синяя + фиолетовая + белое сияние)
       ctx.strokeStyle = '#E0F2FE';
       ctx.lineWidth = Math.max(1.8, ts * 0.055);
       ctx.beginPath();
@@ -7599,21 +8001,41 @@ export class BombergirlEngine {
       }
       ctx.closePath();
       ctx.fill();
+    } else if (t === 19) {
+      // Ур. 19 (ПРЕДПОСЛЕДНИЙ) — ЧЁРНАЯ СИНГУЛЯРНОСТЬ
+      ctx.fillStyle = 'rgba(12, 4, 24, 0.94)';
+      ctx.beginPath();
+      ctx.roundRect(cx - half, cy - half, half * 2, half * 2, ts * 0.18);
+      ctx.fill();
+
+      ctx.strokeStyle = '#C084FC';
+      ctx.lineWidth = Math.max(2, ts * 0.06);
+      ctx.stroke();
+
+      ctx.fillStyle = '#020106';
+      ctx.beginPath();
+      ctx.arc(cx, cy, half * 0.56, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (t === 17) {
+      // Ур. 17 — РАДУЖНАЯ ПРИЗМА
+      const hue = (this.globalTime * 240 + (b.gx + b.gy) * 25) % 360;
+      ctx.fillStyle = `hsla(${hue}, 95%, 60%, 0.9)`;
+      ctx.beginPath();
+      ctx.roundRect(cx - half, cy - half, half * 2, half * 2, ts * 0.16);
+      ctx.fill();
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      ctx.arc(cx, cy, half * 0.45, 0, Math.PI * 2);
+      ctx.fill();
     } else {
-      // Внешняя оболочка цвета текущего уровня (1..18)
-      if (style.isRainbow) {
-        const hue = (this.globalTime * 260 + (b.gx + b.gy) * 35) % 360;
-        ctx.fillStyle = `hsla(${hue}, 95%, 60%, 0.9)`;
-      } else {
-        ctx.fillStyle = style.outer;
-      }
+      ctx.fillStyle = style.outer;
       ctx.beginPath();
       ctx.roundRect(cx - half, cy - half, half * 2, half * 2, ts * 0.16);
       ctx.fill();
 
       const coreHalf = half * 0.58;
-      if (t === 2 || t === 3 || t === 18) {
-        // Солнечные / Золотые вращающиеся лучи
+      if (t >= 2 && t <= 4) {
+        // Солнечные / янтарные / лаймовые вращающиеся лучи
         ctx.fillStyle = style.core;
         ctx.beginPath();
         for (let i = 0; i < 8; i++) {
@@ -7624,8 +8046,8 @@ export class BombergirlEngine {
         }
         ctx.closePath();
         ctx.fill();
-      } else if (t === 4 || t === 5 || t === 6) {
-        // Лайм / Изумруд / Мята — кристальный ромб
+      } else if (t >= 5 && t <= 8) {
+        // Кристальный ромб (Ур. 5–8)
         ctx.fillStyle = style.core;
         ctx.beginPath();
         ctx.moveTo(cx, cy - half * 0.82);
@@ -7634,37 +8056,8 @@ export class BombergirlEngine {
         ctx.lineTo(cx - half * 0.82, cy);
         ctx.closePath();
         ctx.fill();
-      } else if (t === 7 || t === 8) {
-        // Крио-Плазма / Сапфир — 6-лучевая ледяная звезда
-        ctx.strokeStyle = '#FFFFFF';
-        ctx.lineWidth = Math.max(2, ts * 0.06);
-        for (let i = 0; i < 3; i++) {
-          const a = (i * Math.PI) / 3 + this.globalTime * 4.5;
-          ctx.beginPath();
-          ctx.moveTo(cx - Math.cos(a) * half * 0.85, cy - Math.sin(a) * half * 0.85);
-          ctx.lineTo(cx + Math.cos(a) * half * 0.85, cy + Math.sin(a) * half * 0.85);
-          ctx.stroke();
-        }
-        ctx.fillStyle = style.core;
-        ctx.beginPath();
-        ctx.arc(cx, cy, coreHalf * 0.72, 0, Math.PI * 2);
-        ctx.fill();
-      } else if (t === 14) {
-        // КРАСНАЯ ЭЛЕКТРОБОМБА — алая плазма с крестом бело-красных разрядов
-        ctx.fillStyle = '#FFFFFF';
-        ctx.beginPath();
-        ctx.roundRect(cx - coreHalf * 0.85, cy - coreHalf * 0.85, coreHalf * 1.7, coreHalf * 1.7, ts * 0.1);
-        ctx.fill();
-        ctx.strokeStyle = '#FF1744';
-        ctx.lineWidth = Math.max(2.2, ts * 0.07);
-        ctx.beginPath();
-        ctx.moveTo(cx - half * 0.8, cy - half * 0.8);
-        ctx.lineTo(cx + half * 0.8, cy + half * 0.8);
-        ctx.moveTo(cx + half * 0.8, cy - half * 0.8);
-        ctx.lineTo(cx - half * 0.8, cy + half * 0.8);
-        ctx.stroke();
-      } else if (t >= 10 && t <= 17) {
-        // Индиго..Радужная Призма — вращающийся полигон + энергетическое кольцо
+      } else if (t >= 9 && t <= 18) {
+        // Электро-орбиты и высоковольтные ядра (Ур. 9–18)
         ctx.strokeStyle = style.core;
         ctx.lineWidth = Math.max(2, ts * 0.065);
         ctx.beginPath();
@@ -7673,9 +8066,9 @@ export class BombergirlEngine {
 
         ctx.fillStyle = style.core;
         ctx.beginPath();
-        const pts = t >= 15 ? 6 : 4;
+        const pts = t >= 14 ? 6 : 4;
         for (let i = 0; i < pts; i++) {
-          const a = (i / pts) * Math.PI * 2 + this.globalTime * (t >= 15 ? 9 : 6);
+          const a = (i / pts) * Math.PI * 2 + this.globalTime * (t >= 14 ? 9 : 6);
           const rx = cx + Math.cos(a) * coreHalf * 1.08;
           const ry = cy + Math.sin(a) * coreHalf * 1.08;
           if (i === 0) ctx.moveTo(rx, ry);
@@ -7684,7 +8077,7 @@ export class BombergirlEngine {
         ctx.closePath();
         ctx.fill();
       } else {
-        // Ур. 1 (Огненная Плазма) и Ур. 9 (Стихия Молнии)
+        // Ур. 1 (Огненная Плазма)
         ctx.fillStyle = style.core;
         ctx.beginPath();
         ctx.roundRect(cx - coreHalf, cy - coreHalf, coreHalf * 2, coreHalf * 2, ts * 0.11);
