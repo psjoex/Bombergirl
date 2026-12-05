@@ -163,6 +163,11 @@ export interface I18nStrings {
     title: string;
     desc: string;
   }>;
+  continueBtn: string;
+  continueSub: string;
+  newGameBtn: string;
+  restartStageBtn: string;
+  savedRunBadge: string;
 }
 
 export const I18N: Record<LangCode, I18nStrings> = {
@@ -242,7 +247,12 @@ export const I18N: Record<LangCode, I18nStrings> = {
     bombBtnLabel: 'БОМБА',
     pauseTitle: 'ПАУЗА',
     resumeBtn: 'Продолжить бой',
-    restartBtn: 'Начать заново',
+    restartBtn: 'Начать уровень заново',
+    continueBtn: 'ПРОДОЛЖИТЬ ЗАБЕГ',
+    continueSub: 'Этап {stage} · Счёт {score} · Ур. {tier}/20',
+    newGameBtn: 'Новая игра (Этап 1)',
+    restartStageBtn: 'Начать уровень заново',
+    savedRunBadge: 'СОХРАНЁННЫЙ ПРОГРЕСС',
     gameOverTitle: 'АРЕНА ПОТЕРЯНА',
     gameOverSub: 'Кибер-броня критически повреждена',
     reviveShieldBtn: 'Возродиться со щитом (За рекламу)',
@@ -616,7 +626,12 @@ export const I18N: Record<LangCode, I18nStrings> = {
     bombBtnLabel: 'BOMB',
     pauseTitle: 'PAUSED',
     resumeBtn: 'Resume Battle',
-    restartBtn: 'Restart Run',
+    restartBtn: 'Restart Stage',
+    continueBtn: 'CONTINUE RUN',
+    continueSub: 'Stage {stage} · Score {score} · Lv. {tier}/20',
+    newGameBtn: 'New Run (Stage 1)',
+    restartStageBtn: 'Restart Current Stage',
+    savedRunBadge: 'SAVED RUN',
     gameOverTitle: 'SYSTEM CRITICAL',
     gameOverSub: 'Cyber-suit overwhelmed by blast wave',
     reviveShieldBtn: 'Revive with Shield (Watch Ad)',
@@ -924,6 +939,7 @@ export interface PlatformSDKInterface {
   onAdLockChange?: (locked: boolean) => void;
   onAdNotice?: (message: string) => void;
   onBestScoreLoaded?: (bestScore: number) => void;
+  onSavedRunLoaded?: (raw: string | null) => void;
   detectPlatform: () => PlatformKind;
   isVK: () => boolean;
   init: () => Promise<void>;
@@ -936,6 +952,10 @@ export interface PlatformSDKInterface {
   showRewarded: (onReward: () => void, onClose?: () => void) => void;
   saveProgress: (key: string, value: string) => Promise<void>;
   loadProgress: (key: string) => Promise<string | null>;
+  saveRunState: (serialized: string, syncCloud?: boolean) => Promise<void>;
+  loadRunState: () => Promise<string | null>;
+  loadRunStateLocalSync: () => string | null;
+  clearRunState: () => Promise<void>;
   saveBestScore: (score: number) => void;
   loadBestScore: () => number;
   detectLanguage: () => LangCode;
@@ -952,6 +972,7 @@ declare global {
 }
 
 const STORAGE_KEY_BEST = 'bombergirl_blast_storm_best_v1';
+const STORAGE_KEY_RUN = 'bombergirl_blast_storm_run_v1';
 const AD_UNAVAILABLE_TEXT = 'Реклама сейчас недоступна, попробуйте позже';
 const INTERSTITIAL_START_GRACE_MS = 60_000;
 const INTERSTITIAL_COOLDOWN_MS = 75_000;
@@ -1030,6 +1051,16 @@ function safeLocalGet(key: string): string | null {
   return null;
 }
 
+function safeLocalRemove(key: string): void {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.removeItem(key);
+    }
+  } catch {
+    // Защита от SecurityError в iframe и приватном режиме
+  }
+}
+
 /**
  * Изолированный адаптер платформы.
  * Строго определяет среду ВК по query-параметру ?vk_app_id=...,
@@ -1043,6 +1074,7 @@ export const PlatformSDK: PlatformSDKInterface = {
   onAdLockChange: undefined,
   onAdNotice: undefined,
   onBestScoreLoaded: undefined,
+  onSavedRunLoaded: undefined,
 
   detectPlatform(): PlatformKind {
     if (isVKSearchParamPresent()) return 'vk';
@@ -1070,8 +1102,11 @@ export const PlatformSDK: PlatformSDKInterface = {
         // Фоновая предзагрузка нативной рекламы ВК без блокировки кнопок
         void this.preloadAds();
 
-        // Подтягиваем облачный рекорд из VK Storage
-        const cloudBestRaw = await this.loadProgress(STORAGE_KEY_BEST);
+        // Подтягиваем облачный рекорд и сохранённый забег из VK Storage
+        const [cloudBestRaw, cloudRunRaw] = await Promise.all([
+          this.loadProgress(STORAGE_KEY_BEST),
+          this.loadProgress(STORAGE_KEY_RUN),
+        ]);
         if (cloudBestRaw) {
           const parsed = parseInt(cloudBestRaw, 10);
           if (Number.isFinite(parsed) && parsed > 0) {
@@ -1081,6 +1116,9 @@ export const PlatformSDK: PlatformSDKInterface = {
               this.onBestScoreLoaded?.(parsed);
             }
           }
+        }
+        if (cloudRunRaw) {
+          this.onSavedRunLoaded?.(cloudRunRaw);
         }
       }
       // Задел под Яндекс Игры / ОК:
@@ -1269,6 +1307,36 @@ export const PlatformSDK: PlatformSDKInterface = {
     }
 
     return localVal;
+  },
+
+  async saveRunState(serialized: string, syncCloud: boolean = true): Promise<void> {
+    safeLocalSet(STORAGE_KEY_RUN, serialized);
+    if (syncCloud && this.isVK() && bridge && typeof bridge.send === 'function') {
+      try {
+        await bridge.send('VKWebAppStorageSet', { key: STORAGE_KEY_RUN, value: serialized });
+      } catch {
+        // Локальная копия уже сохранена
+      }
+    }
+  },
+
+  async loadRunState(): Promise<string | null> {
+    return this.loadProgress(STORAGE_KEY_RUN);
+  },
+
+  loadRunStateLocalSync(): string | null {
+    return safeLocalGet(STORAGE_KEY_RUN);
+  },
+
+  async clearRunState(): Promise<void> {
+    safeLocalRemove(STORAGE_KEY_RUN);
+    if (this.isVK() && bridge && typeof bridge.send === 'function') {
+      try {
+        await bridge.send('VKWebAppStorageSet', { key: STORAGE_KEY_RUN, value: '' });
+      } catch {
+        // Игнорируем ошибку облака
+      }
+    }
   },
 
   saveBestScore(score: number): void {

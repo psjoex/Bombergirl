@@ -407,11 +407,217 @@ export interface HudSnapshot {
   } | null;
 }
 
+export interface SavedRunPlayerState {
+  maxBombs: number;
+  blastRange: number;
+  speedLevel: number;
+  hasShield: boolean;
+  hasRam: boolean;
+  hasBombKick: boolean;
+  rocketBombs: number;
+  superchargeReady: boolean;
+  catalystRangeBonus: number;
+  precisionStreak: number;
+  overdriveTimer: number;
+  freeBombsTimer: number;
+  superconductorTimer: number;
+  phaseWallTimer: number;
+  lightningBoosterTimer: number;
+}
+
+export interface SavedRunStageSnapshot {
+  stage: number;
+  score: number;
+  stageMastery: number;
+  peakTierReached: number;
+  collectedRelics: RelicId[];
+  overloadEnergy: number;
+  player: SavedRunPlayerState;
+}
+
+export interface SavedRunState {
+  v: 1;
+  savedAt: number;
+  mode: 'PLAYING' | 'RELIC_DRAFT';
+  difficulty: DifficultyLevel;
+  stage: number;
+  score: number;
+  stageMastery: number;
+  peakTierReached: number;
+  collectedRelics: RelicId[];
+  overloadEnergy: number;
+  player: SavedRunPlayerState;
+  stageStart: SavedRunStageSnapshot;
+  draft?: {
+    choices: DraftChoice[];
+    rerollsLeft: number;
+    bossTrophyAwarded: boolean;
+  };
+}
+
+const VALID_RELIC_IDS = new Set<RelicId>([
+  'BOMB_KICK',
+  'ENERGY_REACTOR',
+  'CHAIN_DETONATOR',
+  'QUANTUM_TURBO',
+  'TITAN_HUNTER',
+  'SYNTH_OVERCHARGE',
+  'CRYO_CONDENSER',
+  'CRATE_ALCHEMIST',
+  'STORM_AEGIS',
+  'ENERGY_SIPHON',
+  'PYRO_RESONANCE',
+  'HYPER_ROLLERS',
+  'STREAK_MASTER',
+]);
+
+const VALID_SUPPLY_IDS = new Set<SupplyPerkId>([
+  'AMMO_PACK',
+  'EVOLUTION_SURGE',
+  'TACTICAL_KIT',
+  'PHANTOM_ENTRY',
+  'ORBITAL_OPENER',
+  'CRYO_OPENER',
+]);
+
+function sanitizePlayerState(raw: unknown): SavedRunPlayerState | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const p = raw as Record<string, unknown>;
+  const clampInt = (v: unknown, min: number, max: number, def: number) => {
+    const n = typeof v === 'number' && Number.isFinite(v) ? Math.floor(v) : def;
+    return Math.max(min, Math.min(max, n));
+  };
+  const clampNum = (v: unknown, min: number, max: number, def: number) => {
+    const n = typeof v === 'number' && Number.isFinite(v) ? v : def;
+    return Math.max(min, Math.min(max, n));
+  };
+  return {
+    maxBombs: clampInt(p.maxBombs, 1, 8, 1),
+    blastRange: clampInt(p.blastRange, 1, 4, 1),
+    speedLevel: clampInt(p.speedLevel, 1, 7, 1),
+    hasShield: Boolean(p.hasShield),
+    hasRam: Boolean(p.hasRam),
+    hasBombKick: true,
+    rocketBombs: clampInt(p.rocketBombs, 0, 99, 0),
+    superchargeReady: Boolean(p.superchargeReady),
+    catalystRangeBonus: clampInt(p.catalystRangeBonus, 0, 3, 0),
+    precisionStreak: clampInt(p.precisionStreak, 0, 999, 0),
+    overdriveTimer: clampNum(p.overdriveTimer, 0, 60, 0),
+    freeBombsTimer: clampNum(p.freeBombsTimer, 0, 60, 0),
+    superconductorTimer: clampNum(p.superconductorTimer, 0, 60, 0),
+    phaseWallTimer: clampNum(p.phaseWallTimer, 0, 60, 0),
+    lightningBoosterTimer: clampNum(p.lightningBoosterTimer, 0, 60, 0),
+  };
+}
+
+function sanitizeStageSnapshot(raw: unknown): SavedRunStageSnapshot | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const s = raw as Record<string, unknown>;
+  const player = sanitizePlayerState(s.player);
+  if (!player) return null;
+  const stage = typeof s.stage === 'number' && Number.isFinite(s.stage) ? Math.max(1, Math.floor(s.stage)) : 1;
+  const score = typeof s.score === 'number' && Number.isFinite(s.score) ? Math.max(0, Math.floor(s.score)) : 0;
+  const stageMastery =
+    typeof s.stageMastery === 'number' && Number.isFinite(s.stageMastery) ? Math.max(0, Math.floor(s.stageMastery)) : 0;
+  const peakTierReached =
+    typeof s.peakTierReached === 'number' && Number.isFinite(s.peakTierReached)
+      ? Math.max(1, Math.min(20, Math.floor(s.peakTierReached)))
+      : 1;
+  const overloadEnergy =
+    typeof s.overloadEnergy === 'number' && Number.isFinite(s.overloadEnergy)
+      ? Math.max(0, Math.min(2000, Math.round(s.overloadEnergy)))
+      : 0;
+  const collectedRelics: RelicId[] = Array.isArray(s.collectedRelics)
+    ? s.collectedRelics.filter((r): r is RelicId => typeof r === 'string' && VALID_RELIC_IDS.has(r as RelicId)).slice(0, 40)
+    : [];
+  return {
+    stage,
+    score,
+    stageMastery,
+    peakTierReached,
+    collectedRelics,
+    overloadEnergy,
+    player,
+  };
+}
+
+export function parseSavedRunState(raw: string | null): SavedRunState | null {
+  if (!raw || typeof raw !== 'string') return null;
+  try {
+    const parsed = JSON.parse(raw) as Record<string, unknown> | null;
+    if (!parsed || typeof parsed !== 'object' || parsed.v !== 1) return null;
+    const diff: DifficultyLevel =
+      parsed.difficulty === 'EASY' || parsed.difficulty === 'NORMAL' || parsed.difficulty === 'HARD'
+        ? parsed.difficulty
+        : 'NORMAL';
+    const mode: 'PLAYING' | 'RELIC_DRAFT' = parsed.mode === 'RELIC_DRAFT' ? 'RELIC_DRAFT' : 'PLAYING';
+    const current = sanitizeStageSnapshot(parsed);
+    if (!current) return null;
+    const stageStart = sanitizeStageSnapshot(parsed.stageStart) ?? {
+      ...current,
+      collectedRelics: [...current.collectedRelics],
+      player: { ...current.player },
+    };
+
+    let draft: SavedRunState['draft'] | undefined;
+    if (mode === 'RELIC_DRAFT' && parsed.draft && typeof parsed.draft === 'object') {
+      const d = parsed.draft as Record<string, unknown>;
+      const choices: DraftChoice[] = [];
+      if (Array.isArray(d.choices)) {
+        for (const item of d.choices) {
+          if (!item || typeof item !== 'object') continue;
+          const obj = item as Record<string, unknown>;
+          if (obj.kind === 'RELIC' && typeof obj.id === 'string' && VALID_RELIC_IDS.has(obj.id as RelicId)) {
+            choices.push({ kind: 'RELIC', id: obj.id as RelicId });
+          } else if (obj.kind === 'SUPPLY' && typeof obj.id === 'string' && VALID_SUPPLY_IDS.has(obj.id as SupplyPerkId)) {
+            choices.push({ kind: 'SUPPLY', id: obj.id as SupplyPerkId });
+          }
+        }
+      }
+      if (choices.length > 0) {
+        draft = {
+          choices: choices.slice(0, 3),
+          rerollsLeft:
+            typeof d.rerollsLeft === 'number' && Number.isFinite(d.rerollsLeft)
+              ? Math.max(0, Math.min(5, Math.floor(d.rerollsLeft)))
+              : 0,
+          bossTrophyAwarded: Boolean(d.bossTrophyAwarded),
+        };
+      }
+    }
+
+    const effectiveMode: 'PLAYING' | 'RELIC_DRAFT' = draft ? 'RELIC_DRAFT' : 'PLAYING';
+    const hasProgress =
+      current.stage > 1 ||
+      current.score > 0 ||
+      current.overloadEnergy > 0 ||
+      current.collectedRelics.length > 0 ||
+      effectiveMode === 'RELIC_DRAFT';
+    if (!hasProgress) return null;
+
+    const savedAt =
+      typeof parsed.savedAt === 'number' && Number.isFinite(parsed.savedAt) ? parsed.savedAt : Date.now();
+
+    return {
+      v: 1,
+      savedAt,
+      mode: effectiveMode,
+      difficulty: diff,
+      ...current,
+      stageStart,
+      draft,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export interface EngineCallbacks {
   onHudUpdate: (snapshot: HudSnapshot) => void;
   onGameOver: (score: number, bestScore: number) => void;
   onAutoPause: () => void;
   onRelicDraft?: (choices: DraftChoice[]) => void;
+  onRunSaved?: (saved: SavedRunState | null) => void;
 }
 
 interface BiomeTheme {
@@ -966,6 +1172,9 @@ export class BombergirlEngine {
   private stageMastery: number = 0;
   private peakTierReached: number = 1;
   private nextStageCarryPerks: string[] = [];
+  private stageStartSnapshot: SavedRunStageSnapshot | null = null;
+  private autosaveTimer: number = 0;
+  private lastSavedSignature: string = '';
   private mission: StageMission = {
     type: 'BARRELS',
     progress: 0,
@@ -1209,10 +1418,238 @@ export class BombergirlEngine {
 
     this.resize();
     this.buildArena(1, false);
+    this.stageStartSnapshot = this.captureStageSnapshot();
+    this.autosaveTimer = 0;
+    this.lastSavedSignature = '';
+    void PlatformSDK.clearRunState();
+    this.callbacks.onRunSaved?.(null);
     this.mode = 'PLAYING';
     PlatformSDK.gameplayStart();
     AudioEngine.setTempoAndTier(this.stage, 1, false);
     this.emitHud(true);
+  }
+
+  private capturePlayerState(): SavedRunPlayerState {
+    return {
+      maxBombs: this.player.maxBombs,
+      blastRange: this.player.blastRange,
+      speedLevel: this.player.speedLevel,
+      hasShield: this.player.hasShield,
+      hasRam: this.player.hasRam,
+      hasBombKick: this.player.hasBombKick,
+      rocketBombs: this.player.rocketBombs,
+      superchargeReady: this.player.superchargeReady,
+      catalystRangeBonus: this.player.catalystRangeBonus,
+      precisionStreak: this.player.precisionStreak,
+      overdriveTimer: Number(this.player.overdriveTimer.toFixed(2)),
+      freeBombsTimer: Number(this.player.freeBombsTimer.toFixed(2)),
+      superconductorTimer: Number(this.player.superconductorTimer.toFixed(2)),
+      phaseWallTimer: Number(this.player.phaseWallTimer.toFixed(2)),
+      lightningBoosterTimer: Number(this.player.lightningBoosterTimer.toFixed(2)),
+    };
+  }
+
+  private captureStageSnapshot(): SavedRunStageSnapshot {
+    return {
+      stage: this.stage,
+      score: Math.floor(this.score),
+      stageMastery: this.stageMastery,
+      peakTierReached: this.peakTierReached,
+      collectedRelics: [...this.collectedRelics],
+      overloadEnergy: Math.round(this.overload.energy),
+      player: this.capturePlayerState(),
+    };
+  }
+
+  private applyStageSnapshot(snap: SavedRunStageSnapshot, restoreTransientTimers: boolean): void {
+    this.stage = Math.max(1, snap.stage);
+    this.score = Math.max(0, snap.score);
+    this.stageMastery = Math.max(0, snap.stageMastery);
+    this.peakTierReached = Math.max(1, Math.min(20, snap.peakTierReached));
+    this.collectedRelics = [...snap.collectedRelics];
+
+    this.player.maxBombs = snap.player.maxBombs;
+    this.player.blastRange = snap.player.blastRange;
+    this.player.speedLevel = snap.player.speedLevel;
+    this.player.hasShield = snap.player.hasShield;
+    this.player.hasRam = snap.player.hasRam;
+    this.player.hasBombKick = true;
+    this.player.rocketBombs = snap.player.rocketBombs;
+    this.player.superchargeReady = snap.player.superchargeReady;
+    this.player.catalystRangeBonus = snap.player.catalystRangeBonus;
+    this.player.precisionStreak = snap.player.precisionStreak;
+    this.player.bombsPlacedCount = 0;
+    this.player.bombsDetonatedCount = 0;
+    this.player.alive = true;
+
+    this.overload.energy = Math.max(0, Math.min(2000, snap.overloadEnergy));
+    this.overload.tier = Math.max(1, Math.min(20, Math.floor(this.overload.energy / 100) + 1)) as WeaponTier;
+    this.overload.comboTimer = this.overload.energy > 0 ? this.overload.maxComboTime : 0;
+
+    this.buildArena(this.stage, false);
+    this.player.invincibleTimer = 2.6;
+
+    if (restoreTransientTimers) {
+      this.player.overdriveTimer = snap.player.overdriveTimer;
+      this.player.freeBombsTimer = snap.player.freeBombsTimer;
+      this.player.superconductorTimer = snap.player.superconductorTimer;
+      this.player.phaseWallTimer = snap.player.phaseWallTimer;
+      this.player.lightningBoosterTimer = snap.player.lightningBoosterTimer;
+    }
+
+    this.updateOverloadSystem(0);
+  }
+
+  /**
+   * Перезапускает ТОЛЬКО текущий уровень (со стартовыми статами/счётом на входе в этот этап),
+   * не сбрасывая весь забег на 1-й этап.
+   */
+  public restartCurrentStage(): void {
+    AudioEngine.unlockAndStart();
+    const snap = this.stageStartSnapshot ?? {
+      stage: Math.max(1, this.stage),
+      score: Math.max(0, this.score),
+      stageMastery: this.stageMastery,
+      peakTierReached: this.peakTierReached,
+      collectedRelics: [...this.collectedRelics],
+      overloadEnergy: Math.round(this.overload.energy),
+      player: this.capturePlayerState(),
+    };
+    this.draftChoices = [];
+    this.bossTrophyAwarded = false;
+    this.nextStageCarryPerks = [];
+    this.applyStageSnapshot(snap, true);
+    this.stageStartSnapshot = this.captureStageSnapshot();
+    this.mode = 'PLAYING';
+    PlatformSDK.gameplayStart();
+    AudioEngine.setTempoAndTier(this.stage, this.getEffectiveWeaponTier(), this.overload.isEnraged);
+    this.persistRunCheckpoint(true);
+    this.emitHud(true);
+  }
+
+  public exportSavedRun(): SavedRunState | null {
+    if (this.mode === 'TITLE') return null;
+    if (this.mode !== 'PLAYING' && this.mode !== 'PAUSED' && this.mode !== 'RELIC_DRAFT' && this.mode !== 'GAME_OVER') {
+      return null;
+    }
+
+    const stageStart = this.stageStartSnapshot ?? this.captureStageSnapshot();
+    // При GAME_OVER сохраняем откат к началу текущего этапа, чтобы нельзя было обходить смерть
+    const current = this.mode === 'GAME_OVER' ? stageStart : this.captureStageSnapshot();
+    const mode: 'PLAYING' | 'RELIC_DRAFT' = this.mode === 'RELIC_DRAFT' && this.draftChoices.length > 0 ? 'RELIC_DRAFT' : 'PLAYING';
+
+    const hasProgress =
+      current.stage > 1 ||
+      current.score > 0 ||
+      current.overloadEnergy > 0 ||
+      current.collectedRelics.length > 0 ||
+      mode === 'RELIC_DRAFT';
+    if (!hasProgress) return null;
+
+    const payload: SavedRunState = {
+      v: 1,
+      savedAt: Date.now(),
+      mode,
+      difficulty: this.difficulty,
+      ...current,
+      stageStart,
+    };
+
+    if (mode === 'RELIC_DRAFT') {
+      payload.draft = {
+        choices: this.draftChoices.map((c) => ({ ...c })),
+        rerollsLeft: this.draftRerollsLeft,
+        bossTrophyAwarded: this.bossTrophyAwarded,
+      };
+    }
+
+    return payload;
+  }
+
+  public persistRunCheckpoint(syncCloud: boolean = true): void {
+    const state = this.exportSavedRun();
+    if (!state) return;
+    const signature = JSON.stringify({ ...state, savedAt: 0 });
+    if (!syncCloud && signature === this.lastSavedSignature) return;
+    this.lastSavedSignature = signature;
+    const serialized = JSON.stringify(state);
+    void PlatformSDK.saveRunState(serialized, syncCloud);
+    this.callbacks.onRunSaved?.(state);
+  }
+
+  public resumeFromSavedRun(saved: SavedRunState): boolean {
+    if (!saved || saved.v !== 1) return false;
+    AudioEngine.unlockAndStart();
+    this.difficulty = saved.difficulty;
+    this.stageStartSnapshot = {
+      ...saved.stageStart,
+      collectedRelics: [...saved.stageStart.collectedRelics],
+      player: { ...saved.stageStart.player },
+    };
+
+    this.resize();
+    this.applyStageSnapshot(saved, true);
+
+    if (saved.mode === 'RELIC_DRAFT' && saved.draft && saved.draft.choices.length > 0) {
+      this.draftChoices = saved.draft.choices.map((c) => ({ ...c }));
+      this.draftRerollsLeft = saved.draft.rerollsLeft;
+      this.bossTrophyAwarded = saved.draft.bossTrophyAwarded;
+      this.nextStageCarryPerks = this.buildNextStageCarryPerks();
+      this.mode = 'RELIC_DRAFT';
+      this.clearAllInputs();
+      PlatformSDK.gameplayStop();
+    } else {
+      this.draftChoices = [];
+      this.bossTrophyAwarded = false;
+      this.nextStageCarryPerks = [];
+      this.mode = 'PLAYING';
+      PlatformSDK.gameplayStart();
+      AudioEngine.setTempoAndTier(this.stage, this.getEffectiveWeaponTier(), this.overload.isEnraged);
+    }
+
+    this.autosaveTimer = 0;
+    this.emitHud(true);
+    return true;
+  }
+
+  private buildNextStageCarryPerks(): string[] {
+    const isRu = this.lang === 'ru';
+    const carryList: string[] = [];
+    carryList.push(
+      isRu
+        ? `⭐ Ранг Мастерства ${this.stageMastery}: +${this.stageMastery * 8}% очков и энергии`
+        : `⭐ Mastery Rank ${this.stageMastery}: +${this.stageMastery * 8}% score & energy`
+    );
+
+    if (this.peakTierReached >= 2) {
+      const carryEnergy = (this.peakTierReached - 1) * 45;
+      const savedTier = Math.max(1, Math.min(20, Math.floor(carryEnergy / 100) + 1));
+      carryList.push(
+        isRu
+          ? savedTier > 1
+            ? `⚡ Эволюция Ур. ${this.peakTierReached}/20 сохранит стартовый заряд Ур. ${savedTier} (${carryEnergy}⚡)`
+            : `⚡ Эволюция Ур. ${this.peakTierReached}/20 даёт +${carryEnergy}⚡ стартового заряда`
+          : savedTier > 1
+            ? `⚡ Evolution Lv. ${this.peakTierReached}/20 preserves Lv. ${savedTier} start charge (${carryEnergy}⚡)`
+            : `⚡ Evolution Lv. ${this.peakTierReached}/20 carries +${carryEnergy}⚡ start charge`
+      );
+    }
+    if (this.peakTierReached >= 8) {
+      carryList.push(
+        isRu ? '🛡 За Ур. 8+ эволюции: восстановлен Энергощит на старте' : '🛡 Lv. 8+ bonus: Energy Shield restored on start'
+      );
+    }
+    if (this.peakTierReached >= 14) {
+      carryList.push(
+        isRu ? '⚡ За Ур. 14+ эволюции: 8 сек бесплатных бомб в начале этапа' : '⚡ Lv. 14+ bonus: 8s free bombs on stage start'
+      );
+    }
+    if (this.peakTierReached >= 20) {
+      carryList.push(
+        isRu ? '🔥 За Ур. 20/20: Супер-Заряд + 10 сек Овердрайва на старте' : '🔥 Lv. 20/20 bonus: Supercharge + 10s Overdrive on start'
+      );
+    }
+    return carryList;
   }
 
   /**
@@ -1807,6 +2244,7 @@ export class BombergirlEngine {
       this.mode = 'PAUSED';
       this.clearAllInputs();
       PlatformSDK.gameplayStop();
+      this.persistRunCheckpoint(true);
       this.callbacks.onAutoPause();
     } else if (!paused && this.mode === 'PAUSED') {
       this.mode = 'PLAYING';
@@ -2204,45 +2642,9 @@ export class BombergirlEngine {
    */
   private triggerRelicDraft(): void {
     this.stageMastery += 1;
-    const isRu = this.lang === 'ru';
-    const carryList: string[] = [];
 
     this.peakTierReached = Math.max(this.peakTierReached, this.overload.tier);
-    carryList.push(
-      isRu
-        ? `⭐ Ранг Мастерства ${this.stageMastery}: +${this.stageMastery * 8}% очков и энергии`
-        : `⭐ Mastery Rank ${this.stageMastery}: +${this.stageMastery * 8}% score & energy`
-    );
-
-    if (this.peakTierReached >= 2) {
-      const carryEnergy = (this.peakTierReached - 1) * 45;
-      const savedTier = Math.max(1, Math.min(20, Math.floor(carryEnergy / 100) + 1));
-      carryList.push(
-        isRu
-          ? savedTier > 1
-            ? `⚡ Эволюция Ур. ${this.peakTierReached}/20 сохранит стартовый заряд Ур. ${savedTier} (${carryEnergy}⚡)`
-            : `⚡ Эволюция Ур. ${this.peakTierReached}/20 даёт +${carryEnergy}⚡ стартового заряда`
-          : savedTier > 1
-            ? `⚡ Evolution Lv. ${this.peakTierReached}/20 preserves Lv. ${savedTier} start charge (${carryEnergy}⚡)`
-            : `⚡ Evolution Lv. ${this.peakTierReached}/20 carries +${carryEnergy}⚡ start charge`
-      );
-    }
-    if (this.peakTierReached >= 8) {
-      carryList.push(
-        isRu ? '🛡 За Ур. 8+ эволюции: восстановлен Энергощит на старте' : '🛡 Lv. 8+ bonus: Energy Shield restored on start'
-      );
-    }
-    if (this.peakTierReached >= 14) {
-      carryList.push(
-        isRu ? '⚡ За Ур. 14+ эволюции: 8 сек бесплатных бомб в начале этапа' : '⚡ Lv. 14+ bonus: 8s free bombs on stage start'
-      );
-    }
-    if (this.peakTierReached >= 20) {
-      carryList.push(
-        isRu ? '🔥 За Ур. 20/20: Супер-Заряд + 10 сек Овердрайва на старте' : '🔥 Lv. 20/20 bonus: Supercharge + 10s Overdrive on start'
-      );
-    }
-    this.nextStageCarryPerks = carryList;
+    this.nextStageCarryPerks = this.buildNextStageCarryPerks();
 
     if (this.isBossStage(this.stage)) {
       this.bossTrophyAwarded = true;
@@ -2257,6 +2659,7 @@ export class BombergirlEngine {
     this.rollDraftOptions();
     this.mode = 'RELIC_DRAFT';
     this.clearAllInputs();
+    this.persistRunCheckpoint(true);
     this.emitHud(true);
     this.callbacks.onRelicDraft?.(this.draftChoices);
   }
@@ -2266,6 +2669,7 @@ export class BombergirlEngine {
     this.draftRerollsLeft -= 1;
     this.rollDraftOptions();
     AudioEngine.playEnergyChime(5);
+    this.persistRunCheckpoint(true);
     this.emitHud(true);
   }
 
@@ -2370,6 +2774,8 @@ export class BombergirlEngine {
     }
 
     AudioEngine.setTempoAndTier(this.stage, this.getEffectiveWeaponTier(), this.overload.isEnraged);
+    this.stageStartSnapshot = this.captureStageSnapshot();
+    this.persistRunCheckpoint(true);
     this.emitHud(true);
   }
 
@@ -2504,6 +2910,7 @@ export class BombergirlEngine {
     });
     AudioEngine.playPowerup(true);
     this.spawnFloatingText(this.player.x, this.player.y - 0.5, I18N[this.lang].powerupShield, '#00F5D4');
+    this.persistRunCheckpoint(true);
     this.emitHud(true);
   }
 
@@ -2641,6 +3048,12 @@ export class BombergirlEngine {
     if (this.hudThrottleTimer >= 0.08) {
       this.hudThrottleTimer = 0;
       this.emitHud(false);
+    }
+
+    this.autosaveTimer += dt;
+    if (this.autosaveTimer >= 3.5) {
+      this.autosaveTimer = 0;
+      this.persistRunCheckpoint(true);
     }
   }
 
@@ -5448,6 +5861,7 @@ export class BombergirlEngine {
     PlatformSDK.saveBestScore(this.score);
     this.bestScore = Math.max(this.bestScore, this.score);
     this.mode = 'GAME_OVER';
+    this.persistRunCheckpoint(true);
     this.callbacks.onGameOver(this.score, this.bestScore);
   }
 
@@ -5749,6 +6163,7 @@ export class BombergirlEngine {
         break;
     }
 
+    this.persistRunCheckpoint(true);
     this.emitHud(true);
   }
 

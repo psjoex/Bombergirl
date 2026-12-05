@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AudioEngine } from './audioEngine';
-import { BombergirlEngine, HudSnapshot } from './gameEngine';
+import { BombergirlEngine, HudSnapshot, parseSavedRunState, SavedRunState } from './gameEngine';
 import { DifficultyLevel, I18N, LangCode, PlatformSDK } from './platformSDK';
 
 const DIFFICULTY_STORAGE_KEY = 'bombergirl_difficulty_v1';
@@ -68,6 +68,9 @@ export default function App() {
   const [adBannerActive, setAdBannerActive] = useState<boolean>(false);
   const [adLocked, setAdLocked] = useState<boolean>(false);
   const [adNotice, setAdNotice] = useState<string | null>(null);
+  const [savedRun, setSavedRun] = useState<SavedRunState | null>(() =>
+    parseSavedRunState(PlatformSDK.loadRunStateLocalSync())
+  );
   const adNoticeTimerRef = useRef<number | null>(null);
 
   // Виртуальный стик для смартфонов / сенсорного экрана
@@ -110,6 +113,12 @@ export default function App() {
         engineRef.current.bestScore = cloudBest;
       }
     };
+    PlatformSDK.onSavedRunLoaded = (cloudRunRaw: string | null) => {
+      const parsedCloud = parseSavedRunState(cloudRunRaw);
+      if (parsedCloud) {
+        setSavedRun((prev) => (!prev || parsedCloud.savedAt >= prev.savedAt ? parsedCloud : prev));
+      }
+    };
 
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -127,6 +136,9 @@ export default function App() {
         onAutoPause: () => {
           setUiState('PAUSED');
         },
+        onRunSaved: (nextSaved) => {
+          setSavedRun(nextSaved);
+        },
       },
       lang
     );
@@ -136,6 +148,12 @@ export default function App() {
       if (savedDiff === 'EASY' || savedDiff === 'NORMAL' || savedDiff === 'HARD') {
         setDifficulty(savedDiff);
         engine.setDifficulty(savedDiff);
+      }
+    });
+    void PlatformSDK.loadRunState().then((rawRun) => {
+      const parsed = parseSavedRunState(rawRun);
+      if (parsed) {
+        setSavedRun((prev) => (!prev || parsed.savedAt >= prev.savedAt ? parsed : prev));
       }
     });
 
@@ -160,8 +178,15 @@ export default function App() {
         e.preventDefault();
       }
       if (engine.mode === 'TITLE' && (e.code === 'Enter' || e.code === 'Space')) {
-        engine.startNewGame();
-        setUiState('PLAYING');
+        const localSaved = parseSavedRunState(PlatformSDK.loadRunStateLocalSync());
+        if (localSaved && engine.resumeFromSavedRun(localSaved)) {
+          setDifficulty(localSaved.difficulty);
+          setUiState(engine.mode);
+        } else {
+          engine.startNewGame();
+          setSavedRun(null);
+          setUiState('PLAYING');
+        }
         return;
       }
       engine.setKeyState(e.code, true);
@@ -175,11 +200,12 @@ export default function App() {
     };
 
     // 5. ОБЯЗАТЕЛЬНОЕ ПРАВИЛО МОДЕРАЦИИ ПЛОЩАДОК:
-    // Автоматическая пауза игры и полное глушение звука при сворачивании или переключении вкладки
+    // Автоматическая пауза, сохранение забега и глушение звука при сворачивании/закрытии
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'hidden' || document.hidden) {
         AudioEngine.setSystemMute(true);
         PlatformSDK.gameplayStop();
+        engine.persistRunCheckpoint(true);
         engine.setPaused(true);
       } else {
         if (!PlatformSDK.isAdPlaying) {
@@ -192,7 +218,12 @@ export default function App() {
       AudioEngine.setSystemMute(true);
       PlatformSDK.gameplayStop();
       engine.clearAllInputs();
+      engine.persistRunCheckpoint(true);
       engine.setPaused(true);
+    };
+
+    const handlePageHide = () => {
+      engine.persistRunCheckpoint(true);
     };
 
     const handleWindowFocus = () => {
@@ -213,6 +244,8 @@ export default function App() {
     document.addEventListener('visibilitychange', handleVisibilityChange);
     window.addEventListener('blur', handleWindowBlur);
     window.addEventListener('focus', handleWindowFocus);
+    window.addEventListener('pagehide', handlePageHide);
+    window.addEventListener('beforeunload', handlePageHide);
     window.addEventListener('touchstart', handleFirstTouch, { passive: true });
 
     return () => {
@@ -228,6 +261,8 @@ export default function App() {
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('blur', handleWindowBlur);
       window.removeEventListener('focus', handleWindowFocus);
+      window.removeEventListener('pagehide', handlePageHide);
+      window.removeEventListener('beforeunload', handlePageHide);
       window.removeEventListener('touchstart', handleFirstTouch);
     };
   }, []);
@@ -249,10 +284,20 @@ export default function App() {
     setIsMuted(muted);
   };
 
+  const handleContinueRun = () => {
+    const engine = engineRef.current;
+    if (!engine || !savedRun) return;
+    setDifficulty(savedRun.difficulty);
+    if (engine.resumeFromSavedRun(savedRun)) {
+      setUiState(engine.mode);
+    }
+  };
+
   const handleStartGame = () => {
     if (!engineRef.current) return;
     engineRef.current.setDifficulty(difficulty);
     engineRef.current.startNewGame();
+    setSavedRun(null);
     setUiState('PLAYING');
   };
 
@@ -314,15 +359,30 @@ export default function App() {
     }
   };
 
-  // Перезапуск забега после поражения через Interstitial рекламу
-  const handleRestartWithInterstitial = async () => {
+  // Перезапуск ТОЛЬКО текущего уровня после поражения через Interstitial рекламу
+  const handleRestartCurrentStageWithInterstitial = async () => {
     const engine = engineRef.current;
     if (!engine || PlatformSDK.isAdPlaying) return;
 
     try {
       await PlatformSDK.showInterstitialAd();
     } finally {
+      engine.restartCurrentStage();
+      setUiState('PLAYING');
+    }
+  };
+
+  // Полный сброс забега к 1-му этапу (из меню паузы)
+  const handleNewGameFromPause = async () => {
+    const engine = engineRef.current;
+    if (!engine || PlatformSDK.isAdPlaying) return;
+
+    try {
+      await PlatformSDK.showInterstitialAd();
+    } finally {
+      engine.setDifficulty(difficulty);
       engine.startNewGame();
+      setSavedRun(null);
       setUiState('PLAYING');
     }
   };
@@ -974,14 +1034,42 @@ export default function App() {
               </div>
             </div>
 
-            {/* Главная кнопка старта */}
-            <button
-              type="button"
-              onClick={handleStartGame}
-              className="mt-4 w-full py-3.5 px-6 rounded-xl bg-gradient-to-r from-cyan-400 via-sky-400 to-indigo-500 hover:from-cyan-300 hover:to-indigo-400 text-slate-950 font-black text-lg tracking-wide shadow-xl transition-transform active:scale-95 cursor-pointer"
-            >
-              ▶ {t.playBtn}
-            </button>
+            {/* Главная кнопка старта / продолжения сохранённого забега */}
+            {savedRun ? (
+              <div className="mt-4 flex flex-col gap-2.5">
+                <button
+                  type="button"
+                  onClick={handleContinueRun}
+                  className="w-full py-3.5 px-6 rounded-xl bg-gradient-to-r from-emerald-400 via-cyan-400 to-sky-500 hover:from-emerald-300 hover:to-sky-400 text-slate-950 font-black shadow-xl transition-transform active:scale-95 cursor-pointer"
+                >
+                  <div className="text-base sm:text-lg tracking-wide">▶ {t.continueBtn}</div>
+                  <div className="text-[11px] font-bold text-slate-950/85 mt-0.5 tabular-nums">
+                    {t.continueSub
+                      .replace('{stage}', String(savedRun.stage))
+                      .replace('{score}', String(savedRun.score))
+                      .replace(
+                        '{tier}',
+                        String(Math.max(1, Math.min(20, Math.floor(savedRun.overloadEnergy / 100) + 1)))
+                      )}
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleStartGame}
+                  className="w-full py-2.5 px-5 rounded-xl bg-slate-800/90 hover:bg-slate-700 border border-slate-700 text-slate-200 font-bold text-sm transition-transform active:scale-95 cursor-pointer"
+                >
+                  ↻ {t.newGameBtn}
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={handleStartGame}
+                className="mt-4 w-full py-3.5 px-6 rounded-xl bg-gradient-to-r from-cyan-400 via-sky-400 to-indigo-500 hover:from-cyan-300 hover:to-indigo-400 text-slate-950 font-black text-lg tracking-wide shadow-xl transition-transform active:scale-95 cursor-pointer"
+              >
+                ▶ {t.playBtn}
+              </button>
+            )}
 
             {/* Строка подсказки управления */}
             <p className="mt-3 text-[11px] text-slate-400">
@@ -1075,7 +1163,10 @@ export default function App() {
                   <button
                     key={`${choice.kind}-${choice.id}`}
                     type="button"
-                    onClick={() => engineRef.current?.selectDraftChoice(choice)}
+                    onClick={() => {
+                      engineRef.current?.selectDraftChoice(choice);
+                      setUiState('PLAYING');
+                    }}
                     className={`group flex flex-col justify-between rounded-xl p-4 text-left transition-all duration-150 hover:-translate-y-0.5 active:scale-95 cursor-pointer border ${
                       isSupply
                         ? 'bg-slate-950/85 border-cyan-500/35 hover:border-cyan-400 hover:bg-cyan-950/40'
@@ -1146,10 +1237,18 @@ export default function App() {
 
               <button
                 type="button"
-                onClick={handleRestartWithInterstitial}
+                onClick={handleRestartCurrentStageWithInterstitial}
                 className="w-full py-2.5 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-sm transition-transform active:scale-95 cursor-pointer"
               >
-                ↻ {t.restartBtn}
+                ↻ {t.restartStageBtn} ({t.stage} {hud.stage})
+              </button>
+
+              <button
+                type="button"
+                onClick={handleNewGameFromPause}
+                className="w-full py-2 px-4 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-800 text-slate-400 hover:text-slate-200 font-semibold text-xs transition-transform active:scale-95 cursor-pointer"
+              >
+                ⟲ {t.newGameBtn}
               </button>
             </div>
           </div>
@@ -1201,13 +1300,13 @@ export default function App() {
                 </div>
               </button>
 
-              {/* Кнопка «Начать заново» (вызывает showInterstitial) */}
+              {/* Кнопка «Начать уровень заново» (перезапускает только текущий этап) */}
               <button
                 type="button"
-                onClick={handleRestartWithInterstitial}
+                onClick={handleRestartCurrentStageWithInterstitial}
                 className="w-full py-3 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 font-bold text-sm transition-transform active:scale-95 cursor-pointer"
               >
-                ↻ {t.restartBtn}
+                ↻ {t.restartStageBtn} ({t.stage} {hud.stage})
               </button>
             </div>
           </div>
